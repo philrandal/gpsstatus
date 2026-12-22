@@ -10,6 +10,13 @@ satellite signal levels, and a summary of NTP clients (counts, dropped requests
 and the ten busiest addresses). gpsfeed and chrony can be started, stopped and
 restarted from the page.
 
+## Graphs
+
+`/graphs` (linked from the status page) shows clock offset, frequency error, CPU
+temperature, satellites used, average signal and NTP requests per minute over
+1 hour, 24 hours or 7 days. One reading a minute is kept for 7 days in
+`/var/lib/gpsstatus/history.csv`. The offset is the largest seen in each minute.
+
 ## Requirements
 
 * Python 3, `sudo` and systemd

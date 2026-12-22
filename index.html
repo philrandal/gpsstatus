@@ -30,13 +30,14 @@ button:disabled{opacity:.5}
 #clients th:nth-child(n+2),#clients td:nth-child(n+2){text-align:right;white-space:nowrap}
 #clients th:last-child,#clients td:last-child{padding-right:0}
 #sources tr.alert td{color:#fff;background:#b42318}#sources tr.alert td:first-child{padding-left:6px}#sources tr.alert td:last-child{padding-right:6px}
+a{color:#2f81f7}
 .sat{display:grid;grid-template-columns:6.5rem 1fr 2rem;gap:8px;align-items:center;font-size:.85rem}
 .bar{height:8px;border-radius:4px;background:#2f81f7}.unused{background:var(--dim);opacity:.45}
 .note{color:var(--dim);font-size:.8rem}
 </style>
 </head>
 <body>
-<div class="card"><h1 id="host">Time server</h1><div class="note" id="uptime"></div></div>
+<div class="card"><h1 id="host">Time server</h1><div class="note" id="uptime"></div><p style="margin:6px 0 0"><a href="graphs">Graphs &rarr;</a></p></div>
 <div id="head" class="card warn"><h1 id="verdict">Loading</h1><ul id="problems"></ul></div>
 <div class="card"><h2>Services (systemd)</h2><table id="units"></table>
 <p><input id="pw" type="password" placeholder="Password for buttons" autocomplete="current-password"></p>

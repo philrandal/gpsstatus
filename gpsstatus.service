@@ -5,6 +5,8 @@ After=network.target chrony.service gpsfeed.service
 [Service]
 ExecStart=/usr/bin/python3 /opt/gpsstatus/gpsstatus.py
 User=gpsstatus
+# history for the graphs, in /var/lib/gpsstatus
+StateDirectory=gpsstatus
 # NoNewPrivileges is left off: the buttons need sudo
 ProtectSystem=strict
 # chronyc run as root makes its reply socket under /run/chrony

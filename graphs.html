@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time server graphs</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#1c2128;--dim:#666f7b;--line:#e3e6ea;--series:#2a78d6}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b2026;--fg:#e8eaed;--dim:#98a2ae;--line:#2d343d;--series:#3987e5}}
+body{margin:0 auto;max-width:34rem;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+a{color:var(--series)}
+.card{background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+h2{font-size:.8rem;text-transform:uppercase;color:var(--dim);margin:0}
+.value{font-size:.9rem;margin:2px 0 6px;min-height:1.3em;font-variant-numeric:tabular-nums}
+.ranges{display:flex;gap:8px;margin:12px 0}
+button{flex:1;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button[aria-pressed=true]{border-color:var(--series);box-shadow:inset 0 0 0 1px var(--series)}
+svg{display:block;width:100%;height:auto;touch-action:pan-y}
+text{fill:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+.grid{stroke:var(--line);stroke-width:1}
+.data{fill:none;stroke:var(--series);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.dot{fill:var(--series);stroke:var(--card);stroke-width:2}
+.cross{stroke:var(--dim);stroke-width:1}
+.note{color:var(--dim);font-size:.8rem}
+.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:.75rem;font-variant-numeric:tabular-nums}
+td,th{padding:2px 6px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}
+</style>
+</head>
+<body>
+<p><a href="/">&larr; Status</a></p>
+<div class="ranges" id="ranges"></div>
+<div id="charts"></div>
+<p class="note" id="info">Loading</p>
+<details class="card"><summary>Readings as a table</summary><div class="scroll"><table id="table"></table></div></details>
+<script>
+const $ = id => document.getElementById(id);
+const make = (tag, attrs = {}, text) => {
+  const e = tag === "svg" || ["path","line","text","circle"].includes(tag)
+    ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const dur = s => { const a = Math.abs(s); return a === 0 ? "0" : a < 1e-6 ? +(s*1e9).toPrecision(3)+" ns" : a < 1e-3 ? +(s*1e6).toPrecision(3)+" µs" : +(s*1e3).toPrecision(3)+" ms"; };
+const num = (digits, unit = "") => v => +v.toFixed(digits) + unit;
+const CHARTS = [
+  {key:"offset_s", title:"Clock offset", fmt:dur, minSpan:1e-7},
+  {key:"freq_ppm", title:"Frequency error", fmt:num(3, " ppm"), minSpan:.02},
+  {key:"cpu_c", title:"CPU temperature", fmt:num(1, " °C"), minSpan:4},
+  {key:"sats", title:"Satellites used", fmt:num(1), minSpan:4},
+  {key:"signal_dbhz", title:"Average signal of used satellites", fmt:num(1, " dBHz"), minSpan:6},
+  {key:"requests_min", title:"NTP requests per minute", fmt:num(1), minSpan:4, zero:true},
+];
+const W = 320, H = 110, LEFT = 58, RIGHT = 6, TOP = 6, BOTTOM = 18;
+let span = 86400, data = null, pointed = null, request = 0;
+
+const when = t => new Date(t*1000).toLocaleString([], span > 86400 ? {weekday:"short", hour:"2-digit", minute:"2-digit"} : {hour:"2-digit", minute:"2-digit"});
+
+function draw() {
+  $("charts").replaceChildren(...CHARTS.map(c => {
+    const values = data[c.key], card = make("div", {class:"card"});
+    const known = values.map((v, i) => v === null ? -1 : i).filter(i => i >= 0);
+    card.append(make("h2", {}, c.title));
+    if (!known.length) { card.append(make("div", {class:"value"}, "No readings yet")); return card; }
+    const at = pointed === null ? known[known.length-1]
+      : known.reduce((a, b) => Math.abs(data.t[b]-pointed) < Math.abs(data.t[a]-pointed) ? b : a);
+    card.append(make("div", {class:"value"}, c.fmt(values[at]) + (pointed === null ? " latest" : " at " + when(data.t[at]))));
+    let lo = Math.min(...known.map(i => values[i])), hi = Math.max(...known.map(i => values[i]));
+    if (c.zero) lo = 0;
+    const pad = Math.max((hi - lo) * .1, c.minSpan / 2 - (hi - lo) / 2);
+    hi += pad; if (!c.zero) lo -= pad;
+    const x = t => LEFT + (t - (data.now - span)) / span * (W - LEFT - RIGHT);
+    const y = v => TOP + (hi - v) / (hi - lo) * (H - TOP - BOTTOM);
+    const svg = make("svg", {viewBox:`0 0 ${W} ${H}`, role:"img", "aria-label":c.title});
+    for (const v of [hi, (hi+lo)/2, lo]) {
+      svg.append(make("line", {class:"grid", x1:LEFT, x2:W-RIGHT, y1:y(v), y2:y(v)}),
+                 make("text", {x:LEFT-6, y:y(v)+4, "text-anchor":"end"}, c.fmt(v).replace(/ (ppm|°C|dBHz)$/, "")));
+    }
+    for (const [f, anchor] of [[0,"start"], [.5,"middle"], [1,"end"]]) {
+      const t = data.now - span + f * span;
+      svg.append(make("text", {x:x(t), y:H-4, "text-anchor":anchor}, when(t)));
+    }
+    let path = "", previous = null;
+    for (const i of known) {
+      // a break in the line where readings are missing
+      const joined = previous !== null && i === previous + 1 && data.t[i] - data.t[previous] < data.step * 2.5;
+      const p = x(data.t[i]).toFixed(1) + " " + y(values[i]).toFixed(1);
+      path += joined ? "L" + p : "M" + p + "h0";
+      previous = i;
+    }
+    svg.append(make("path", {class:"data", d:path}));
+    if (pointed !== null) svg.append(make("line", {class:"cross", x1:x(data.t[at]), x2:x(data.t[at]), y1:TOP, y2:H-BOTTOM}));
+    svg.append(make("circle", {class:"dot", cx:x(data.t[at]), cy:y(values[at]), r:4}));
+    card.append(svg);
+    return card;
+  }));
+}
+
+function table() {
+  const head = make("tr");
+  head.append(make("th", {}, "Time"), ...CHARTS.map(c => make("th", {}, c.title)));
+  $("table").replaceChildren(head, ...data.t.map((t, i) => {
+    const tr = make("tr");
+    tr.append(make("td", {}, when(t)), ...CHARTS.map(c => make("td", {}, data[c.key][i] === null ? "-" : c.fmt(data[c.key][i]))));
+    return tr;
+  }).reverse());
+}
+
+// one pointer position shared by every graph, so they can be compared at the same moment
+function point(event) {
+  const svg = event.target.closest("svg");
+  if (!svg || !data) return;
+  const box = svg.getBoundingClientRect();
+  const f = ((event.clientX - box.left) / box.width * W - LEFT) / (W - LEFT - RIGHT);
+  pointed = data.now - span + Math.min(1, Math.max(0, f)) * span;
+  draw();
+}
+$("charts").addEventListener("pointerdown", point);
+$("charts").addEventListener("pointermove", point);
+$("charts").addEventListener("pointerleave", e => { if (e.pointerType === "mouse") { pointed = null; draw(); } });
+
+async function load() {
+  const mine = ++request;
+  try {
+    const r = await fetch("history.json?span=" + span, {cache:"no-store"});
+    if (!r.ok) throw 0;
+    const result = await r.json();
+    if (mine !== request) return;
+    data = result;
+    draw(); table();
+    $("info").textContent = data.t.length ? "One reading a minute, kept for 7 days. Touch a graph to read a value." : "No history yet: the first reading takes a minute.";
+  } catch (e) {
+    $("info").textContent = "Cannot reach the Pi";
+  }
+}
+
+for (const [label, seconds] of [["1 hour", 3600], ["24 hours", 86400], ["7 days", 604800]]) {
+  const b = make("button", {"aria-pressed": seconds === span}, label);
+  b.onclick = () => {
+    span = seconds; pointed = null;
+    for (const other of $("ranges").children) other.setAttribute("aria-pressed", other === b);
+    load();
+  };
+  $("ranges").append(b);
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
