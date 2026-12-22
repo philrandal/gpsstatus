@@ -1,0 +1,54 @@
+# gpsstatus
+
+A small "is it healthy now?" web page for a Raspberry Pi time server running
+[chrony](https://chrony-project.org/) with
+[gpsfeed and gpsctl](https://github.com/philrandal/gpsctl).
+
+It shows an overall green, amber or red verdict, the server name and uptime, the
+gpsfeed and chrony services, the clock, the receiver, chrony's sources and the
+satellite signal levels. gpsfeed and chrony can be started, stopped and
+restarted from the page.
+
+## Requirements
+
+* Python 3, `sudo` and systemd
+* `gpsctl` in `/usr/local/bin`, and `chronyc`
+* gpsfeed's query port, set in `/etc/gpsctl.conf`:
+
+        [gpsfeed]
+        query port = /run/gpsfeed.tty
+
+* chrony refclocks with refids `GPS` and `PPS`
+* a `dialout` group that can open the query port
+
+## Install
+
+    sudo sh install.sh
+
+The installer asks for a password for the buttons. Then open
+`http://<server>:8080/`.
+
+To change the password, delete `/etc/gpsstatus.password` and run the installer
+again. To update, run the installer again from the new files.
+
+## Verdict
+
+| Colour | Cause |
+|---|---|
+| Red | gpsfeed not answering, a service not active, chrony not answering or not synchronised, no GPS fix, antenna open or short, GPS or PPS silent for over 60 seconds |
+| Amber | chrony following something other than PPS, PPS not selected, offset over 10 µs, fewer than 4 satellites used, jamming, or a reading that failed |
+
+The thresholds are constants at the top of `gpsstatus.py`.
+
+## Security
+
+* The page is plain HTTP and anyone who can reach it can read it. The button
+  password is sent unencrypted. Use it on a trusted LAN only, and do not expose
+  port 8080 to the internet.
+* The page runs as the `gpsstatus` system user. `sudo` lets that user run only
+  `systemctl start|stop|restart` for `gpsfeed.service` and `chrony.service`.
+* It always queries through gpsfeed's query port, never the receiver's own port,
+  and does not publish latitude, longitude or altitude.
+
+Running `gpsctl -Q` by hand while the page is collecting can mix up the two
+replies; run it again.

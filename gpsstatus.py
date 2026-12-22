@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+""""Is it healthy now?" page for a chrony + gpsfeed + gpsctl time server.
+
+A background thread collects the state every INTERVAL seconds, and page loads only
+read the last result. The one thing a browser can change is to start, stop or
+restart gpsfeed or chrony, which needs the password in PASSWORD_FILE.
+"""
+import hmac
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
+INTERVAL = 10
+QUERY_PORT = os.environ.get("GPSSTATUS_QUERY_PORT", "/run/gpsfeed.tty")
+GPSCTL = os.environ.get("GPSSTATUS_GPSCTL", "/usr/local/bin/gpsctl")
+MAX_OFFSET = 10e-6          # seconds: warn above this
+MAX_SILENCE = 60            # seconds without a reading before GPS or PPS is "not responding"
+MIN_SATS = 4                # warn below this
+SERVICES = ("gpsfeed", "chrony")
+ACTIONS = ("start", "stop", "restart")
+SYSTEMCTL = "/usr/bin/systemctl"      # must match the sudoers rule
+PASSWORD_FILE = os.environ.get("GPSSTATUS_PASSWORD_FILE", "/etc/gpsstatus.password")
+guessing = threading.Lock()           # one password check at a time, so guessing is slow
+wake = threading.Event()              # collect again now
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+latest = {"level": "warn", "problems": ["Collecting first reading"]}
+latest_at = time.monotonic()
+
+
+def run(*cmd, timeout=8):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if p.returncode != 0:
+        lines = (p.stderr or p.stdout).strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else "exit %d" % p.returncode)
+    return p.stdout
+
+
+def chrony_tracking():
+    f = run("chronyc", "-c", "tracking").strip().split(",")
+    return {"reference": f[1], "stratum": int(f[2]), "offset_s": float(f[4]),
+            "rms_offset_s": float(f[6]), "leap": f[13]}
+
+
+def chrony_sources():
+    out = []
+    for line in run("chronyc", "-c", "sources").strip().splitlines():
+        f = line.split(",")
+        out.append({"mode": f[0], "state": f[1], "name": f[2],
+                    "reach": int(f[5], 8), "last_rx": f[6], "offset_s": float(f[7])})
+    return out
+
+
+def gpsctl(query):
+    # -p is always given, so gpsctl can never fall back to the receiver's own port
+    if not os.path.exists(QUERY_PORT):
+        raise RuntimeError("no query port at %s" % QUERY_PORT)
+    return json.loads(run(GPSCTL, "-p", QUERY_PORT, "-Q", query, "-j"))
+
+
+def uptime():
+    with open("/proc/uptime") as fh:
+        return float(fh.read().split()[0])
+
+
+def units():
+    out = []
+    for name in SERVICES:
+        text = run("systemctl", "show", name + ".service", "-p", "ActiveState", "-p", "SubState",
+                   "-p", "NRestarts", "-p", "ActiveEnterTimestampMonotonic")
+        v = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+        since = int(v.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
+        active = v.get("ActiveState", "unknown")
+        out.append({"name": name, "active": active, "sub": v.get("SubState", ""),
+                    "restarts": int(v.get("NRestarts") or 0),
+                    "for_s": round(uptime() - since) if active == "active" and since else None})
+    return out
+
+
+def collect():
+    data, bad, warn = {"host": socket.gethostname()}, [], []
+
+    def get(key, label, func, *args):
+        try:
+            data[key] = func(*args)
+        except Exception as e:  # shown on the page, never fatal
+            warn.append("%s: %s" % (label, e))
+
+    get("uptime_s", "uptime", uptime)
+    get("units", "systemd", units)
+    get("tracking", "chrony", chrony_tracking)
+    get("sources", "chrony sources", chrony_sources)
+    get("fix", "GPS fix", gpsctl, "fix")
+    get("satellites", "Satellites", gpsctl, "satellites")
+    get("hardware", "Antenna", gpsctl, "hardware")
+
+    # gpsfeed is judged by what it does: it answers on its query port, and chrony hears from it
+    answering = any(k in data for k in ("fix", "satellites", "hardware"))
+    data["gpsfeed"] = "answering" if answering else "not answering"
+    if not answering:
+        bad.append("gpsfeed is not answering")
+    # flag the two local reference clocks: the page shows a flagged line in red
+    for s in data.get("sources", []):
+        if s["name"] not in ("GPS", "PPS"):
+            continue
+        last = int(s["last_rx"]) if s["last_rx"].isdigit() else None
+        silent = s["reach"] == 0 or last is None or last > MAX_SILENCE
+        s["alert"] = silent or (s["name"] == "PPS" and s["state"] != "*")
+        if silent:
+            bad.append("%s is not responding" % s["name"])
+        elif s["alert"]:
+            warn.append("PPS is not selected")
+
+    for u in data.get("units", []):
+        if u["active"] != "active":
+            bad.append("%s service is %s" % (u["name"], u["active"]))
+
+    t = data.get("tracking")
+    if t is None:
+        bad.append("chrony is not answering")
+    else:
+        if t["leap"] == "Not synchronised":
+            bad.append("chrony is not synchronised")
+        elif t["reference"] != "PPS":
+            warn.append("chrony is following %s, not PPS" % (t["reference"] or "nothing"))
+        if abs(t["offset_s"]) > MAX_OFFSET:
+            warn.append("clock offset is above %g µs" % (MAX_OFFSET * 1e6))
+
+    f = data.get("fix")
+    if f:
+        if not f["fix"]["valid"]:
+            bad.append("no GPS fix")
+        if f["number_of_satellites_used"] < MIN_SATS:
+            warn.append("only %d satellites used" % f["number_of_satellites_used"])
+
+    h = data.get("hardware")
+    if h:
+        if h["antenna"]["status"] in ("short circuit", "open circuit"):
+            bad.append("antenna: " + h["antenna"]["status"])
+        if h["jamming"]["state"] in ("warning", "critical"):
+            warn.append("jamming: " + h["jamming"]["state"])
+
+    # the position is not needed to judge health, so do not publish it
+    if f:
+        for k in ("latitude_deg", "longitude_deg", "height_above_ellipsoid_mm",
+                  "height_above_mean_sea_level_mm"):
+            f["fix"].pop(k, None)
+
+    data["level"] = "bad" if bad else "warn" if warn else "ok"
+    data["problems"] = bad + warn
+    return data
+
+
+def collector():
+    global latest, latest_at
+    while True:
+        result = collect()
+        latest, latest_at = result, time.monotonic()
+        wake.wait(INTERVAL)
+        wake.clear()
+
+
+def password_ok(given):
+    try:
+        with open(PASSWORD_FILE, "rb") as fh:
+            wanted = fh.read().strip()
+    except OSError:
+        return False
+    with guessing:
+        ok = bool(wanted) and hmac.compare_digest(given.encode(), wanted)
+        if not ok:
+            time.sleep(2)
+    return ok
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 10
+
+    def do_POST(self):
+        # requiring JSON stops another web site submitting a plain form to us
+        if self.path != "/action" or self.headers.get_content_type() != "application/json":
+            return self.send_error(404)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1000:
+                raise ValueError
+            req = json.loads(self.rfile.read(length))
+            unit, action, password = req["service"], req["action"], str(req["password"])
+            if unit not in SERVICES or action not in ACTIONS:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self.answer(400, "bad request")
+        if not password_ok(password):
+            return self.answer(403, "wrong password")
+        print("%s: %s %s" % (self.client_address[0], action, unit), flush=True)
+        try:
+            run("sudo", "-n", SYSTEMCTL, action, unit + ".service", timeout=100)
+        except Exception as e:
+            return self.answer(500, str(e))
+        finally:
+            try:
+                latest["units"] = units()     # so the buttons update at once
+            except Exception:
+                pass
+            wake.set()
+        self.answer(200, "done")
+
+    def answer(self, code, message):
+        self.reply("application/json", json.dumps({"message": message}).encode(), code)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/":
+            with open(os.path.join(HERE, "index.html"), "rb") as fh:
+                self.reply("text/html; charset=utf-8", fh.read())
+        elif path == "/status.json":
+            body = dict(latest, age_s=round(time.monotonic() - latest_at))
+            self.reply("application/json", json.dumps(body).encode())
+        else:
+            self.send_error(404)
+
+    def reply(self, ctype, body, code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    threading.Thread(target=collector, daemon=True).start()
+    ThreadingHTTPServer(LISTEN, Handler).serve_forever()

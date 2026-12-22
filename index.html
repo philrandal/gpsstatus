@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time server status</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#1c2128;--dim:#666f7b;--line:#e3e6ea}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b2026;--fg:#e8eaed;--dim:#98a2ae;--line:#2d343d}}
+body{margin:0 auto;max-width:34rem;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+.card{background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+h1{font-size:1.5rem;margin:0}h2{font-size:.8rem;text-transform:uppercase;color:var(--dim);margin:0 0 6px}
+#head{color:#fff}.ok{background:#1a7f37!important}.warn{background:#9a6700!important}.bad{background:#b42318!important}
+ul{margin:8px 0 0;padding-left:18px}
+table{width:100%;border-collapse:collapse}td{padding:4px 0;border-top:1px solid var(--line)}
+tr:first-child td{border-top:0}td+td{text-align:right;font-variant-numeric:tabular-nums}
+#sources{font-size:.85rem}#sources th{color:var(--dim);font-weight:600;padding:0 0 4px}
+#sources th,#sources td{text-align:left;padding-right:8px;vertical-align:top}
+#sources td:first-child{overflow-wrap:anywhere}
+#sources th:nth-child(n+3),#sources td:nth-child(n+3){text-align:right;white-space:nowrap}
+#sources th:last-child,#sources td:last-child{padding-right:0}
+#sources tr:first-child+tr td{border-top:1px solid var(--line)}
+input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+input{width:100%;box-sizing:border-box}
+.ctl{display:grid;grid-template-columns:4.5rem repeat(3,1fr);gap:8px;align-items:center;margin-top:8px}
+button:disabled{opacity:.5}
+#sources tr.alert td{color:#fff;background:#b42318}#sources tr.alert td:first-child{padding-left:6px}#sources tr.alert td:last-child{padding-right:6px}
+.sat{display:grid;grid-template-columns:6.5rem 1fr 2rem;gap:8px;align-items:center;font-size:.85rem}
+.bar{height:8px;border-radius:4px;background:#2f81f7}.unused{background:var(--dim);opacity:.45}
+.note{color:var(--dim);font-size:.8rem}
+</style>
+</head>
+<body>
+<div class="card"><h1 id="host">Time server</h1><div class="note" id="uptime"></div></div>
+<div id="head" class="card warn"><h1 id="verdict">Loading</h1><ul id="problems"></ul></div>
+<div class="card"><h2>Services (systemd)</h2><table id="units"></table>
+<p><input id="pw" type="password" placeholder="Password for buttons" autocomplete="current-password"></p>
+<div id="controls"></div><p class="note" id="result"></p></div>
+<div class="card"><h2>Clock</h2><table id="clock"></table></div>
+<div class="card"><h2>Receiver</h2><table id="rx"></table></div>
+<div class="card"><h2>chrony sources</h2><table id="sources"></table></div>
+<div class="card"><h2>Signal (C/N0, dBHz)</h2><div id="sats"></div><p class="note">Grey: seen but not used.</p></div>
+<p class="note" id="age"></p>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text ?? ""; if (cls) e.className = cls; return e; };
+const rows = (id, list) => $(id).replaceChildren(...list.map(([a, b]) => { const tr = el("tr"); tr.append(el("td", a), el("td", b)); return tr; }));
+const dur = s => { const a = Math.abs(s); return a < 1e-6 ? (s*1e9).toFixed(0)+" ns" : a < 1e-3 ? (s*1e6).toFixed(1)+" µs" : a < 1 ? (s*1e3).toFixed(1)+" ms" : s.toFixed(1)+" s"; };
+
+const span = s => { const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60); return (d ? d+" d " : "") + (d || h ? h+" h " : "") + m+" min"; };
+
+function head(level, verdict, problems) {
+  $("head").className = "card " + level;
+  $("verdict").textContent = verdict;
+  $("problems").replaceChildren(...problems.map(p => el("li", p)));
+}
+
+function show(d) {
+  const stale = d.age_s > 30;
+  head(stale ? "bad" : d.level,
+       stale ? "Data is stale" : {ok:"Healthy", warn:"Check this", bad:"Not healthy"}[d.level],
+       d.problems);
+  if (d.host) { $("host").textContent = d.host; document.title = d.host + " status"; }
+  $("uptime").textContent = d.uptime_s != null ? "Up " + span(d.uptime_s) : "";
+  rows("units", (d.units ?? []).map(u => [u.name,
+    u.active + " (" + u.sub + ")" + (u.for_s != null ? ", " + span(u.for_s) : "") + (u.restarts ? ", restarts: " + u.restarts : "")]));
+  states = Object.fromEntries((d.units ?? []).map(u => [u.name, u.active]));
+  setButtons();
+  const t = d.tracking, f = d.fix, h = d.hardware;
+  rows("clock", t ? [["Synchronised to", t.reference || "nothing"], ["Stratum", t.stratum],
+    ["Offset from reference", dur(t.offset_s)], ["RMS offset", dur(t.rms_offset_s)], ["Leap status", t.leap]] : []);
+  const rx = [["gpsfeed", d.gpsfeed ?? "unknown"]];
+  if (f) rx.push(["Fix", !f.fix.valid ? "none" : f.fix["3d"] ? "3D" : "2D / time only"],
+                 ["Satellites used", f.number_of_satellites_used], ["Time accuracy", f.time.accuracy_ns + " ns"]);
+  if (h) rx.push(["Antenna", h.antenna.status], ["Jamming", h.jamming.state]);
+  rows("rx", rx);
+  const state = {"*":"selected", "+":"combined", "-":"not combined", "?":"not selectable", "x":"false ticker", "~":"variable"};
+  const line = (cells, tag) => { const tr = el("tr"); tr.append(...cells.map(c => el(tag, c))); return tr; };
+  $("sources").replaceChildren(line(["Source", "State", "Offset", "Reach"], "th"),
+    ...(d.sources ?? []).map(s => {
+      const tr = line([s.name, state[s.state] ?? s.state, dur(s.offset_s), s.reach.toString(8)], "td");
+      if (s.alert) tr.className = "alert";
+      return tr;
+    }));
+  const sats = (d.satellites?.satellites ?? []).filter(s => s.CNo > 0).sort((a, b) => b.used - a.used || b.CNo - a.CNo);
+  $("sats").replaceChildren(...sats.map(s => {
+    const row = el("div", "", "sat"), track = el("div"), bar = el("div", "", "bar" + (s.used ? "" : " unused"));
+    bar.style.width = Math.min(100, s.CNo * 2) + "%";
+    track.append(bar);
+    row.append(el("span", s.gnssID + " " + s.satelliteID), track, el("span", s.CNo));
+    return row;
+  }));
+  $("age").textContent = "Reading taken " + d.age_s + " s ago";
+}
+
+let states = {}, busy = false;
+function setButtons() {
+  document.querySelectorAll("button").forEach(b => {
+    const state = states[b.dataset.service];
+    b.disabled = busy
+      || (b.dataset.action === "start" && ["active", "activating", "reloading"].includes(state))
+      || (b.dataset.action === "stop" && ["inactive", "failed"].includes(state));
+  });
+}
+
+async function act(service, action) {
+  const password = $("pw").value;
+  if (!password) { $("result").textContent = "Enter the password first"; $("pw").focus(); return; }
+  if (action !== "start" && !confirm(action + " " + service + "?")) return;
+  busy = true;
+  setButtons();
+  $("result").textContent = action + " " + service + " ...";
+  try {
+    const r = await fetch("action", {method: "POST", headers: {"Content-Type": "application/json"},
+                                     body: JSON.stringify({service, action, password})});
+    $("result").textContent = action + " " + service + ": " + (await r.json()).message;
+  } catch (e) {
+    $("result").textContent = "Cannot reach the Pi";
+  }
+  await load();
+  busy = false;
+  setButtons();
+}
+
+for (const service of ["gpsfeed", "chrony"]) {
+  const row = el("div", "", "ctl");
+  row.append(el("span", service), ...["start", "stop", "restart"].map(action => {
+    const b = el("button", action);
+    b.dataset.service = service;
+    b.dataset.action = action;
+    b.onclick = () => act(service, action);
+    return b;
+  }));
+  $("controls").append(row);
+}
+
+async function load() {
+  try {
+    const r = await fetch("status.json", {cache: "no-store"});
+    if (!r.ok) throw 0;
+    show(await r.json());
+  } catch (e) {
+    head("bad", "Cannot reach the Pi", []);
+  }
+}
+
+async function refresh() {
+  await load();
+  setTimeout(refresh, 5000);
+}
+refresh();
+</script>
+</body>
+</html>
