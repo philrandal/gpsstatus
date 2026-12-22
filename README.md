@@ -42,6 +42,9 @@ The thresholds are constants at the top of `gpsstatus.py`.
 
 ## Security
 
+* Only clients on the RFC 1918 private ranges (10.0.0.0/8, 172.16.0.0/12,
+  192.168.0.0/16) and the Pi itself are served; others are disconnected. To change
+  the list, set `GPSSTATUS_ALLOW` (comma-separated networks) in the service file.
 * The page is plain HTTP and anyone who can reach it can read it. The button
   password is sent unencrypted. Use it on a trusted LAN only, and do not expose
   port 8080 to the internet.

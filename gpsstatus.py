@@ -6,6 +6,7 @@ read the last result. The one thing a browser can change is to start, stop or
 restart gpsfeed or chrony, which needs the password in PASSWORD_FILE.
 """
 import hmac
+import ipaddress
 import json
 import os
 import socket
@@ -15,6 +16,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
+# only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
+ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
+    "GPSSTATUS_ALLOW", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8").split(",")]
 INTERVAL = 10
 QUERY_PORT = os.environ.get("GPSSTATUS_QUERY_PORT", "/run/gpsfeed.tty")
 GPSCTL = os.environ.get("GPSSTATUS_GPSCTL", "/usr/local/bin/gpsctl")
@@ -178,6 +182,15 @@ def password_ok(given):
     return ok
 
 
+def allowed(address):
+    return any(ipaddress.ip_address(address) in net for net in ALLOW)
+
+
+class Server(ThreadingHTTPServer):
+    def verify_request(self, request, client_address):
+        return allowed(client_address[0])     # anyone else is disconnected unanswered
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
@@ -238,4 +251,4 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=collector, daemon=True).start()
-    ThreadingHTTPServer(LISTEN, Handler).serve_forever()
+    Server(LISTEN, Handler).serve_forever()
