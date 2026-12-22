@@ -29,7 +29,7 @@ if [ ! -s /etc/gpsstatus.password ]; then
 fi
 
 install -d /opt/gpsstatus
-install -m 644 gpsstatus.py index.html /opt/gpsstatus/
+install -m 644 gpsstatus.py history.py index.html graphs.html /opt/gpsstatus/
 install -m 644 gpsstatus.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable gpsstatus.service

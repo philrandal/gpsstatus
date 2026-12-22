@@ -15,6 +15,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import history
+
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
@@ -52,7 +54,7 @@ def run(*cmd, timeout=8):
 def chrony_tracking():
     f = run("chronyc", "-c", "tracking").strip().split(",")
     return {"reference": f[1], "stratum": int(f[2]), "offset_s": float(f[4]),
-            "rms_offset_s": float(f[6]), "leap": f[13]}
+            "rms_offset_s": float(f[6]), "freq_ppm": float(f[7]), "leap": f[13]}
 
 
 def chrony_sources():
@@ -194,6 +196,10 @@ def collector():
     while True:
         result = collect()
         latest, latest_at = result, time.monotonic()
+        try:
+            history.record(result)
+        except Exception as e:      # a full disk must not stop the status page
+            print("history: %s" % e, flush=True)
         wake.wait(INTERVAL)
         wake.clear()
 
@@ -257,9 +263,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if path == "/":
-            with open(os.path.join(HERE, "index.html"), "rb") as fh:
+        if path in ("/", "/graphs"):
+            with open(os.path.join(HERE, "index.html" if path == "/" else "graphs.html"), "rb") as fh:
                 self.reply("text/html; charset=utf-8", fh.read())
+        elif path == "/history.json":
+            span = {"span=3600": 3600, "span=604800": 604800}.get(self.path.partition("?")[2], 86400)
+            self.reply("application/json", json.dumps(history.series(span)).encode())
         elif path == "/status.json":
             body = dict(latest, age_s=round(time.monotonic() - latest_at))
             self.reply("application/json", json.dumps(body).encode())
@@ -279,5 +288,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    history.load()
     threading.Thread(target=collector, daemon=True).start()
     Server(LISTEN, Handler).serve_forever()
