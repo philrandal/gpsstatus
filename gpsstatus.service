@@ -1,0 +1,17 @@
+[Unit]
+Description=Status page for chrony and gpsfeed
+After=network.target chrony.service gpsfeed.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/gpsstatus/gpsstatus.py
+User=gpsstatus
+# NoNewPrivileges is left off: the buttons need sudo
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# the group that owns /dev/ttyAMA0, and so gpsfeed's query port
+SupplementaryGroups=dialout
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
