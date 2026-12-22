@@ -27,7 +27,11 @@ MAX_SILENCE = 60            # seconds without a reading before GPS or PPS is "no
 MIN_SATS = 4                # warn below this
 SERVICES = ("gpsfeed", "chrony")
 ACTIONS = ("start", "stop", "restart")
-SYSTEMCTL = "/usr/bin/systemctl"      # must match the sudoers rule
+SYSTEMCTL = "/usr/bin/systemctl"      # these two must match the sudoers rules
+CHRONYC = "/usr/bin/chronyc"
+CLIENT_INTERVAL = 60                  # seconds between client summaries
+TOP_CLIENTS = 10
+client_cache = [0.0, None]            # when read, what was read
 PASSWORD_FILE = os.environ.get("GPSSTATUS_PASSWORD_FILE", "/etc/gpsstatus.password")
 guessing = threading.Lock()           # one password check at a time, so guessing is slow
 wake = threading.Event()              # collect again now
@@ -86,6 +90,30 @@ def units():
     return out
 
 
+def read_clients():
+    clients = []
+    for line in run("sudo", "-n", CHRONYC, "-n", "-c", "clients").strip().splitlines():
+        f = line.split(",")
+        # address, NTP requests, NTP dropped, two intervals, seconds since last, ...
+        if f[0] in ("127.0.0.1", "::1") or int(f[1]) == 0:
+            continue
+        clients.append({"address": f[0], "requests": int(f[1]), "dropped": int(f[2]), "last_s": int(f[5])})
+    stats = run("sudo", "-n", CHRONYC, "-c", "serverstats").strip().split(",")
+    clients.sort(key=lambda c: c["requests"], reverse=True)
+    return {"total": len(clients), "last_hour": sum(c["last_s"] <= 3600 for c in clients),
+            "requests": int(stats[0]), "dropped": int(stats[1]), "busiest": clients[:TOP_CLIENTS]}
+
+
+def client_summary():
+    if client_cache[1] is None or time.monotonic() - client_cache[0] >= CLIENT_INTERVAL:
+        try:
+            summary = read_clients()
+        except Exception as e:      # shown in its own card: not a health problem
+            summary = {"error": str(e)}
+        client_cache[:] = [time.monotonic(), summary]
+    return client_cache[1]
+
+
 def collect():
     data, bad, warn = {"host": socket.gethostname()}, [], []
 
@@ -99,6 +127,7 @@ def collect():
     get("units", "systemd", units)
     get("tracking", "chrony", chrony_tracking)
     get("sources", "chrony sources", chrony_sources)
+    data["clients"] = client_summary()
     get("fix", "GPS fix", gpsctl, "fix")
     get("satellites", "Satellites", gpsctl, "satellites")
     get("hardware", "Antenna", gpsctl, "hardware")

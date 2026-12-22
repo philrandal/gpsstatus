@@ -10,6 +10,12 @@ for s in gpsfeed chrony; do
     echo "gpsstatus ALL=(root) NOPASSWD: /usr/bin/systemctl $a $s.service"
   done
 done > "$rules"
+# read-only, run once a minute, so left out of the logs
+cat >> "$rules" <<'RULES'
+Cmnd_Alias GPSSTATUS_READ = /usr/bin/chronyc -n -c clients, /usr/bin/chronyc -c serverstats
+Defaults!GPSSTATUS_READ !syslog, !pam_session
+gpsstatus ALL=(root) NOPASSWD: GPSSTATUS_READ
+RULES
 visudo -cf "$rules" >/dev/null
 install -m 440 "$rules" /etc/sudoers.d/gpsstatus
 rm -f "$rules"

@@ -7,6 +7,8 @@ ExecStart=/usr/bin/python3 /opt/gpsstatus/gpsstatus.py
 User=gpsstatus
 # NoNewPrivileges is left off: the buttons need sudo
 ProtectSystem=strict
+# chronyc run as root makes its reply socket under /run/chrony
+ReadWritePaths=/run
 ProtectHome=yes
 PrivateTmp=yes
 # the group that owns /dev/ttyAMA0, and so gpsfeed's query port
