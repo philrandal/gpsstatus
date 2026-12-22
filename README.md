@@ -6,7 +6,8 @@ A small "is it healthy now?" web page for a Raspberry Pi time server running
 
 It shows an overall green, amber or red verdict, the server name and uptime, the
 gpsfeed and chrony services, the clock, the receiver, chrony's sources and the
-satellite signal levels. gpsfeed and chrony can be started, stopped and
+satellite signal levels, and a summary of NTP clients (counts, dropped requests
+and the ten busiest addresses). gpsfeed and chrony can be started, stopped and
 restarted from the page.
 
 ## Requirements
@@ -42,11 +43,16 @@ The thresholds are constants at the top of `gpsstatus.py`.
 
 ## Security
 
+* Only clients on the RFC 1918 private ranges (10.0.0.0/8, 172.16.0.0/12,
+  192.168.0.0/16) and the Pi itself are served; others are disconnected. To change
+  the list, set `GPSSTATUS_ALLOW` (comma-separated networks) in the service file.
 * The page is plain HTTP and anyone who can reach it can read it. The button
   password is sent unencrypted. Use it on a trusted LAN only, and do not expose
   port 8080 to the internet.
 * The page runs as the `gpsstatus` system user. `sudo` lets that user run only
-  `systemctl start|stop|restart` for `gpsfeed.service` and `chrony.service`.
+  `systemctl start|stop|restart` for `gpsfeed.service` and `chrony.service`,
+  `chronyc -n -c clients` and `chronyc -c serverstats`.
+* Anyone who can read the page can see client IP addresses.
 * It always queries through gpsfeed's query port, never the receiver's own port,
   and does not publish latitude, longitude or altitude.
 

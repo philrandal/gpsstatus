@@ -24,6 +24,11 @@ input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid va
 input{width:100%;box-sizing:border-box}
 .ctl{display:grid;grid-template-columns:4.5rem repeat(3,1fr);gap:8px;align-items:center;margin-top:8px}
 button:disabled{opacity:.5}
+#clients{font-size:.85rem;margin-top:10px}#clients th{color:var(--dim);font-weight:600}
+#clients th,#clients td{text-align:left;padding:4px 8px 4px 0;border-top:1px solid var(--line);vertical-align:top}
+#clients td:first-child{overflow-wrap:anywhere}
+#clients th:nth-child(n+2),#clients td:nth-child(n+2){text-align:right;white-space:nowrap}
+#clients th:last-child,#clients td:last-child{padding-right:0}
 #sources tr.alert td{color:#fff;background:#b42318}#sources tr.alert td:first-child{padding-left:6px}#sources tr.alert td:last-child{padding-right:6px}
 .sat{display:grid;grid-template-columns:6.5rem 1fr 2rem;gap:8px;align-items:center;font-size:.85rem}
 .bar{height:8px;border-radius:4px;background:#2f81f7}.unused{background:var(--dim);opacity:.45}
@@ -39,6 +44,7 @@ button:disabled{opacity:.5}
 <div class="card"><h2>Clock</h2><table id="clock"></table></div>
 <div class="card"><h2>Receiver</h2><table id="rx"></table></div>
 <div class="card"><h2>chrony sources</h2><table id="sources"></table></div>
+<div class="card"><h2>NTP clients</h2><table id="totals"></table><table id="clients"></table></div>
 <div class="card"><h2>Signal (C/N0, dBHz)</h2><div id="sats"></div><p class="note">Grey: seen but not used.</p></div>
 <p class="note" id="age"></p>
 <script>
@@ -82,6 +88,12 @@ function show(d) {
       if (s.alert) tr.className = "alert";
       return tr;
     }));
+  const c = d.clients ?? {};
+  rows("totals", c.error ? [["Not available", c.error]] : c.total == null ? [] :
+    [["Clients seen", c.total], ["Active in the last hour", c.last_hour], ["Requests", c.requests], ["Dropped", c.dropped]]);
+  const ago = s => s > 4e9 ? "-" : s < 60 ? s + " s" : span(s);
+  $("clients").replaceChildren(...(c.busiest?.length ? [line(["Busiest", "Requests", "Dropped", "Last"], "th"),
+    ...c.busiest.map(x => line([x.address, x.requests, x.dropped, ago(x.last_s)], "td"))] : []));
   const sats = (d.satellites?.satellites ?? []).filter(s => s.CNo > 0).sort((a, b) => b.used - a.used || b.CNo - a.CNo);
   $("sats").replaceChildren(...sats.map(s => {
     const row = el("div", "", "sat"), track = el("div"), bar = el("div", "", "bar" + (s.used ? "" : " unused"));
