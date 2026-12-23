@@ -39,6 +39,13 @@ The installer asks for a password for the buttons. Then open
 Only a salted scrypt hash of the password is stored. To change the password, delete `/etc/gpsstatus.password` and run the installer
 again. To update, run the installer again from the new files.
 
+## Tests
+
+    python3 -m unittest discover tests
+
+The tests fake `chronyc`, `gpsctl`, `systemctl` and `sudo`, so they need no
+receiver and no root. They do not exercise the pages' JavaScript.
+
 ## Verdict
 
 | Colour | Cause |
