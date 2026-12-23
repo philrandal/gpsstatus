@@ -1,0 +1,292 @@
+"""Run from the repository root:  python3 -m unittest discover tests
+
+No receiver, chrony, systemd or root needed: every external command is faked.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.dont_write_bytecode = True
+
+import gpsstatus  # noqa: E402
+import history    # noqa: E402
+
+HOUR = 3600
+
+
+class Fake:
+    """Stands in for gpsstatus.run(); the attributes are what the "system" reports."""
+
+    def __init__(self):
+        self.reference, self.offset, self.leap = "PPS", 2e-7, "Normal"
+        self.gps, self.pps = ("?", "377", "12"), ("*", "377", "3")   # state, reach, last rx
+        self.active = {"gpsfeed": "active", "chrony": "active"}
+        self.valid, self.used, self.antenna, self.jamming = True, 11, "OK", "OK"
+        self.failing = set()
+        self.commands = []
+
+    def __call__(self, *cmd, timeout=8):
+        self.commands.append(cmd)
+        name = os.path.basename(cmd[0])
+        if name in self.failing:
+            raise RuntimeError(name + " failed")
+        if name == "sudo":
+            if "clients" in cmd:
+                return ("127.0.0.1,9,0,6,-6,1,0,0,0,1\n"
+                        "192.168.1.20,50,0,6,-6,12,0,0,0,1\n"
+                        "192.168.1.30,70,2,6,-6,7200,0,0,0,1\n"
+                        "192.168.1.40,0,0,6,-6,5,3,0,0,1\n")
+            if "serverstats" in cmd:
+                return "120,2,0,0,0\n"
+            return ""                                                # systemctl start etc.
+        if name == "hostname":
+            return "192.168.1.10 fd00::1 \n"
+        if name == "systemctl":
+            unit = cmd[2].split(".")[0]
+            return ("ActiveState=%s\nSubState=x\nNRestarts=0\n"
+                    "ActiveEnterTimestampMonotonic=1000000\n" % self.active[unit])
+        if name == "chronyc" and "tracking" in cmd:
+            return "50505300,%s,1,1.0,%r,0,4e-7,-3.1,0,0,0,0,4,%s\n" % (self.reference, self.offset, self.leap)
+        if name == "chronyc":
+            return "".join("#,%s,%s,0,4,%s,%s,0.001,0.001,0.1\n" % (s[0], n, s[1], s[2])
+                           for n, s in (("GPS", self.gps), ("PPS", self.pps)))
+        query = cmd[cmd.index("-Q") + 1]
+        return json.dumps({
+            "fix": {"fix": {"valid": self.valid, "3d": True, "latitude_deg": 52.0, "longitude_deg": -2.0},
+                    "number_of_satellites_used": self.used, "time": {"accuracy_ns": 20}},
+            "satellites": {"satellites": [{"gnssID": "GPS", "satelliteID": 1, "CNo": 40, "used": True,
+                                           "elevation": 50, "azimuth": 90}]},
+            "hardware": {"antenna": {"status": self.antenna}, "jamming": {"state": self.jamming}},
+        }[query])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        port = os.path.join(self.tmp.name, "tty")
+        open(port, "w").close()
+        self.fake = Fake()
+        for target, name, value in ((gpsstatus, "run", self.fake),
+                                    (gpsstatus, "QUERY_PORT", port),
+                                    (gpsstatus, "PASSWORD_FILE", os.path.join(self.tmp.name, "pw")),
+                                    (gpsstatus, "client_cache", [0.0, None]),
+                                    (history, "PATH", os.path.join(self.tmp.name, "history.csv"))):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        history.rows.clear()
+        history.peak, history.last_row, history.last_trim = None, -1e9, -1e9
+
+
+class Verdict(Base):
+    def check(self, level, *problems, **state):
+        self.fake.__dict__.update(state)
+        data = gpsstatus.collect()
+        self.assertEqual(data["level"], level, data["problems"])
+        for text in problems:
+            self.assertIn(text, data["problems"])
+        return data
+
+    def test_healthy(self):
+        data = self.check("ok")
+        self.assertEqual(data["problems"], [])
+        self.assertEqual(data["addresses"], ["192.168.1.10"])
+
+    def test_position_is_never_published(self):
+        self.assertNotIn("latitude", json.dumps(gpsstatus.collect()))
+
+    def test_queries_only_use_the_query_port(self):
+        gpsstatus.collect()
+        for cmd in self.fake.commands:
+            if "-Q" in cmd:
+                self.assertEqual(cmd[1:3], ("-p", gpsstatus.QUERY_PORT))
+
+    def test_missing_query_port(self):
+        os.remove(gpsstatus.QUERY_PORT)
+        self.check("bad", "gpsfeed is not answering")
+        self.assertFalse([c for c in self.fake.commands if "-Q" in c])
+
+    def test_stopped_service(self):
+        self.check("bad", "chrony service is inactive", active={"gpsfeed": "active", "chrony": "inactive"})
+
+    def test_not_synchronised(self):
+        self.check("bad", "chrony is not synchronised", leap="Not synchronised")
+
+    def test_other_reference(self):
+        self.check("warn", "chrony is following GPS, not PPS", reference="GPS")
+
+    def test_offset(self):
+        self.check("warn", offset=-5e-5)
+
+    def test_no_fix(self):
+        self.check("bad", "no GPS fix", valid=False)
+
+    def test_few_satellites(self):
+        self.check("warn", "only 3 satellites used", used=3)
+
+    def test_antenna_and_jamming(self):
+        self.check("bad", "antenna: open circuit", "jamming: critical", antenna="open circuit", jamming="critical")
+
+    def test_silent_sources(self):
+        data = self.check("bad", "GPS is not responding", "PPS is not responding",
+                          gps=("?", "0", "12"), pps=("*", "377", "61"))
+        self.assertEqual([s["alert"] for s in data["sources"]], [True, True])
+
+    def test_pps_not_selected(self):
+        data = self.check("warn", "PPS is not selected", pps=("-", "377", "3"))
+        self.assertEqual([s["alert"] for s in data["sources"]], [False, True])
+
+    def test_client_summary(self):
+        clients = gpsstatus.collect()["clients"]
+        self.assertEqual((clients["total"], clients["last_hour"], clients["requests"], clients["dropped"]),
+                         (2, 1, 120, 2))
+        self.assertEqual(clients["busiest"][0]["address"], "192.168.1.30")
+
+    def test_client_failure_does_not_change_the_verdict(self):
+        self.fake.failing = {"sudo"}
+        data = self.check("ok")
+        self.assertIn("error", data["clients"])
+
+
+class Access(unittest.TestCase):
+    def test_private_ranges_only(self):
+        for address in ("10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.5", "127.0.0.1"):
+            self.assertTrue(gpsstatus.allowed(address), address)
+        for address in ("8.8.8.8", "172.32.0.1", "192.169.0.1", "100.64.0.1", "169.254.1.1"):
+            self.assertFalse(gpsstatus.allowed(address), address)
+
+
+class Password(Base):
+    def test_hash(self):
+        stored = gpsstatus.hash_password("secret")
+        self.assertNotIn("secret", stored)
+        self.assertNotEqual(stored, gpsstatus.hash_password("secret"))    # salted
+        self.assertTrue(gpsstatus.matches("secret", stored))
+        self.assertFalse(gpsstatus.matches("Secret", stored))
+        for junk in ("", "secret", "scrypt$zz$00"):
+            self.assertFalse(gpsstatus.matches("secret", junk), junk)
+
+    def test_old_plain_file_is_converted_once(self):
+        with open(gpsstatus.PASSWORD_FILE, "w") as fh:
+            fh.write("secret\n")
+        gpsstatus.set_password()
+        with open(gpsstatus.PASSWORD_FILE) as fh:
+            first = fh.read()
+        self.assertTrue(first.startswith("scrypt$"))
+        self.assertTrue(gpsstatus.password_ok("secret"))
+        gpsstatus.set_password()
+        with open(gpsstatus.PASSWORD_FILE) as fh:
+            self.assertEqual(fh.read(), first)
+
+
+class Web(Base):
+    def setUp(self):
+        super().setUp()
+        with open(gpsstatus.PASSWORD_FILE, "w") as fh:
+            fh.write(gpsstatus.hash_password("secret"))
+        patcher = mock.patch.object(gpsstatus.time, "sleep")     # no delay after a wrong password
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        server = gpsstatus.Server(("127.0.0.1", 0), gpsstatus.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = "http://127.0.0.1:%d" % server.server_address[1]
+        self.open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+    def post(self, body, content_type="application/json"):
+        request = urllib.request.Request(self.url + "/action", json.dumps(body).encode(),
+                                         {"Content-Type": content_type})
+        try:
+            with self.open(request, timeout=5) as reply:
+                return reply.status
+        except urllib.error.HTTPError as e:
+            e.close()
+            return e.code
+
+    def actions(self):
+        return [c for c in self.fake.commands if c[0] == "sudo"]
+
+    def test_pages(self):
+        for path in ("/", "/graphs", "/status.json", "/history.json?span=3600"):
+            with self.open(self.url + path, timeout=5) as reply:
+                self.assertEqual(reply.status, 200, path)
+
+    def test_right_password(self):
+        self.assertEqual(self.post({"service": "chrony", "action": "restart", "password": "secret"}), 200)
+        self.assertEqual(self.actions(), [("sudo", "-n", "/usr/bin/systemctl", "restart", "chrony.service")])
+
+    def test_refused(self):
+        good = {"service": "chrony", "action": "stop", "password": "secret"}
+        self.assertEqual(self.post(dict(good, password="no")), 403)
+        self.assertEqual(self.post(dict(good, service="ssh")), 400)
+        self.assertEqual(self.post(dict(good, action="disable")), 400)
+        self.assertEqual(self.post(good, "text/plain"), 404)
+        self.assertEqual(self.actions(), [])
+
+
+class History(Base):
+    def reading(self, offset, total, leap="Normal"):
+        return {"tracking": {"leap": leap, "offset_s": offset, "freq_ppm": -3.0},
+                "fix": {"number_of_satellites_used": 10},
+                "satellites": {"satellites": [{"CNo": 40, "used": True}, {"CNo": 10, "used": False}]},
+                "clients": {"requests": total}}
+
+    def test_keeps_the_largest_offset_of_each_minute(self):
+        history.record(self.reading(1e-7, 100))        # writes the first row
+        history.record(self.reading(-9e-7, 100))       # less than a minute later: no row
+        history.last_row = -1e9
+        history.record(self.reading(2e-7, 100))
+        self.assertEqual([r[1] for r in history.rows], [1e-7, -9e-7])
+        self.assertEqual(history.rows[-1][5], 40)      # unused satellites are not averaged
+
+    def test_unsynchronised_offset_is_ignored(self):
+        history.record(self.reading(0.0, 100, "Not synchronised"))
+        self.assertIsNone(history.rows[0][1])
+
+    def test_survives_a_restart_and_skips_bad_lines(self):
+        history.record(self.reading(1e-7, 100))
+        with open(history.PATH, "a") as fh:
+            fh.write("rubbish\n1,2\n")
+        history.rows.clear()
+        history.load()
+        self.assertEqual(len(history.rows), 1)
+
+    def test_request_rate_and_counter_reset(self):
+        now = 1_000_000
+        for i, total in enumerate((100, 130, 5)):
+            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total))
+        out = history.series(HOUR, now)
+        self.assertEqual(out["requests_min"], [None, 30, None])
+
+    def test_long_spans_are_reduced(self):
+        now = 1_000_000
+        for i in range(2000):
+            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i))
+        self.assertLessEqual(len(history.series(7 * 86400, now)["t"]), history.BUCKETS + 1)
+
+
+class Installer(unittest.TestCase):
+    def test_script_parses(self):
+        subprocess.run(["sh", "-n", os.path.join(ROOT, "install.sh")], check=True)
+
+    def test_installs_every_program_file(self):
+        with open(os.path.join(ROOT, "install.sh")) as fh:
+            script = fh.read()
+        for name in os.listdir(ROOT):
+            if name.endswith((".py", ".html", ".service")):
+                self.assertIn(name, script)
+
+
+if __name__ == "__main__":
+    unittest.main()
