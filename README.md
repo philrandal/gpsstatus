@@ -84,3 +84,16 @@ The thresholds are constants at the top of `gpsstatus.py`.
 
 Running `gpsctl -Q` by hand while the page is collecting can mix up the two
 replies; run it again.
+
+## Screenshots
+
+<img width="863" height="1146" alt="image" src="https://github.com/user-attachments/assets/22cf1e7c-04e8-477f-b4e1-d1eab5dca5a3" />
+
+<img width="873" height="1269" alt="image" src="https://github.com/user-attachments/assets/c6e1a3bb-7118-46d6-b750-c4de2d7637f2" />
+
+<img width="866" height="997" alt="image" src="https://github.com/user-attachments/assets/38181a26-8576-4eeb-8fd2-7bbd481a1d51" />
+
+<img width="873" height="1075" alt="image" src="https://github.com/user-attachments/assets/59f8e23b-24e9-4ee8-b992-81f5aebbcf33" />
+
+<img width="888" height="2774" alt="image" src="https://github.com/user-attachments/assets/507c050b-b96b-4764-8688-b9cfe31466bd" />
+
