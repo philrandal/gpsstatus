@@ -1,4 +1,4 @@
-# gpsstatus 1.0.0
+# gpsstatus 1.0.1
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
@@ -28,6 +28,10 @@ temperature, satellites used, average signal and NTP requests per minute over
 If Cockpit is installed and `cockpit.socket` is enabled, the status page has a
 button at the top right that opens `https://<server>:9090/`, using the same name
 or address as the status page.
+
+For a view-only page, leave the password blank when the installer asks. If
+`/etc/gpsstatus.password` does not exist, the page shows the services' state but
+no password field or buttons.
 
 ## Requirements
 

@@ -3,13 +3,23 @@
 set -e
 cd "$(dirname "$0")"
 id gpsstatus >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin gpsstatus
+# only a salted hash is stored; a plain-text file from an older version is converted
+python3 -B gpsstatus.py --set-password
+if [ -f /etc/gpsstatus.password ]; then
+  chgrp gpsstatus /etc/gpsstatus.password
+  chmod 640 /etc/gpsstatus.password
+fi
+
 command -v sudo >/dev/null
 rules=$(mktemp)
-for s in gpsfeed chrony; do
-  for a in start stop restart; do
-    echo "gpsstatus ALL=(root) NOPASSWD: /usr/bin/systemctl $a $s.service"
+# with no password there are no buttons, so systemctl is not allowed at all
+if [ -f /etc/gpsstatus.password ]; then
+  for s in gpsfeed chrony; do
+    for a in start stop restart; do
+      echo "gpsstatus ALL=(root) NOPASSWD: /usr/bin/systemctl $a $s.service"
+    done
   done
-done > "$rules"
+fi > "$rules"
 # read-only, run once a minute, so left out of the logs
 cat >> "$rules" <<'RULES'
 Cmnd_Alias GPSSTATUS_READ = /usr/bin/chronyc -n -c clients, /usr/bin/chronyc -c serverstats
@@ -19,11 +29,6 @@ RULES
 visudo -cf "$rules" >/dev/null
 install -m 440 "$rules" /etc/sudoers.d/gpsstatus
 rm -f "$rules"
-
-# only a salted hash is stored; a plain-text file from an older version is converted
-python3 -B gpsstatus.py --set-password
-chgrp gpsstatus /etc/gpsstatus.password
-chmod 640 /etc/gpsstatus.password
 
 install -d /opt/gpsstatus
 install -m 644 gpsstatus.py history.py index.html graphs.html /opt/gpsstatus/
