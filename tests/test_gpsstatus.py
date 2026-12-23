@@ -280,6 +280,15 @@ class Installer(unittest.TestCase):
     def test_script_parses(self):
         subprocess.run(["sh", "-n", os.path.join(ROOT, "install.sh")], check=True)
 
+    def test_uninstaller_removes_what_is_installed(self):
+        path = os.path.join(ROOT, "uninstall.sh")
+        subprocess.run(["sh", "-n", path], check=True)
+        with open(path) as fh:
+            script = fh.read()
+        for installed in ("/opt/gpsstatus", "/etc/systemd/system/gpsstatus.service",
+                          "/etc/sudoers.d/gpsstatus", "/etc/gpsstatus.password", "/var/lib/gpsstatus"):
+            self.assertIn(installed, script)
+
     def test_installs_every_program_file(self):
         with open(os.path.join(ROOT, "install.sh")) as fh:
             script = fh.read()
