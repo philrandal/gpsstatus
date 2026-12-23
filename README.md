@@ -6,7 +6,7 @@ A small "is it healthy now?" web page for a Raspberry Pi time server running
 
 It shows an overall green, amber or red verdict, the server name and uptime, the
 gpsfeed and chrony services, the clock, the receiver, chrony's sources and the
-satellite signal levels, and a summary of NTP clients (counts, dropped requests
+a sky view, satellite signal levels, and a summary of NTP clients (counts, dropped requests
 and the ten busiest addresses). gpsfeed and chrony can be started, stopped and
 restarted from the page.
 
@@ -36,7 +36,7 @@ temperature, satellites used, average signal and NTP requests per minute over
 The installer asks for a password for the buttons. Then open
 `http://<server>:8080/`.
 
-To change the password, delete `/etc/gpsstatus.password` and run the installer
+Only a salted scrypt hash of the password is stored. To change the password, delete `/etc/gpsstatus.password` and run the installer
 again. To update, run the installer again from the new files.
 
 ## Verdict

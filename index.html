@@ -31,6 +31,11 @@ button:disabled{opacity:.5}
 #clients th:last-child,#clients td:last-child{padding-right:0}
 #sources tr.alert td{color:#fff;background:#b42318}#sources tr.alert td:first-child{padding-left:6px}#sources tr.alert td:last-child{padding-right:6px}
 a{color:#2f81f7}
+#sky{display:block;width:100%}#sky text{fill:var(--dim);font-size:11px}
+#sky .ring{fill:none;stroke:var(--line)}
+#sky .used{fill:#2f81f7;stroke:var(--card);stroke-width:2}
+#sky .seen{fill:var(--card);stroke:#2f81f7;stroke-width:2}
+#sky .silent{fill:var(--dim);opacity:.6}
 .sat{display:grid;grid-template-columns:6.5rem 1fr 2rem;gap:8px;align-items:center;font-size:.85rem}
 .bar{height:8px;border-radius:4px;background:#2f81f7}.unused{background:var(--dim);opacity:.45}
 .note{color:var(--dim);font-size:.8rem}
@@ -46,6 +51,8 @@ a{color:#2f81f7}
 <div class="card"><h2>Receiver</h2><table id="rx"></table></div>
 <div class="card"><h2>chrony sources</h2><table id="sources"></table></div>
 <div class="card"><h2>NTP clients</h2><table id="totals"></table><table id="clients"></table></div>
+<div class="card"><h2>Sky view</h2><svg id="sky" viewBox="0 0 320 320" role="img" aria-label="Satellite positions; the signal list below gives their strengths"></svg>
+<p class="note">North is up, the centre is overhead. Filled: used. Hollow: not used. Larger: stronger. Small grey: no signal. G GPS, E Galileo, R GLONASS, C BeiDou, S SBAS, J QZSS.</p></div>
 <div class="card"><h2>Signal (C/N0, dBHz)</h2><div id="sats"></div><p class="note">Grey: seen but not used.</p></div>
 <p class="note" id="age"></p>
 <script>
@@ -95,6 +102,7 @@ function show(d) {
   const ago = s => s > 4e9 ? "-" : s < 60 ? s + " s" : span(s);
   $("clients").replaceChildren(...(c.busiest?.length ? [line(["Busiest", "Requests", "Dropped", "Last"], "th"),
     ...c.busiest.map(x => line([x.address, x.requests, x.dropped, ago(x.last_s)], "td"))] : []));
+  sky(d.satellites?.satellites ?? []);
   const sats = (d.satellites?.satellites ?? []).filter(s => s.CNo > 0).sort((a, b) => b.used - a.used || b.CNo - a.CNo);
   $("sats").replaceChildren(...sats.map(s => {
     const row = el("div", "", "sat"), track = el("div"), bar = el("div", "", "bar" + (s.used ? "" : " unused"));
@@ -145,6 +153,34 @@ for (const service of ["gpsfeed", "chrony"]) {
     return b;
   }));
   $("controls").append(row);
+}
+
+const SYSTEMS = {GPS:"G", Galileo:"E", GLONASS:"R", BeiDou:"C", SBAS:"S", QZSS:"J", IMES:"I"};
+function sky(list) {
+  const mid = 160, radius = 140;
+  const add = (tag, attrs, text) => {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    $("sky").append(e);
+  };
+  $("sky").replaceChildren();
+  for (const elevation of [0, 30, 60]) {
+    add("circle", {class:"ring", cx:mid, cy:mid, r:radius*(90-elevation)/90});
+    if (elevation) add("text", {x:mid+3, y:mid-radius*(90-elevation)/90-3}, elevation+"°");
+  }
+  add("line", {class:"ring", x1:mid-radius, x2:mid+radius, y1:mid, y2:mid});
+  add("line", {class:"ring", x1:mid, x2:mid, y1:mid-radius, y2:mid+radius});
+  for (const [t, x, y] of [["N",mid,13], ["E",mid+radius+10,mid+4], ["S",mid,mid+radius+15], ["W",mid-radius-10,mid+4]])
+    add("text", {x, y, "text-anchor":"middle"}, t);
+  // strongest last, so it is drawn on top; unknown positions are reported as impossible elevations
+  for (const s of [...list].filter(s => s.elevation >= 0 && s.elevation <= 90).sort((a, b) => a.CNo - b.CNo)) {
+    const r = radius * (90 - s.elevation) / 90, angle = s.azimuth * Math.PI / 180;
+    const x = mid + r * Math.sin(angle), y = mid - r * Math.cos(angle);
+    const size = s.CNo > 0 ? 3 + Math.min(50, s.CNo) / 10 : 3;
+    add("circle", {class: s.CNo > 0 ? (s.used ? "used" : "seen") : "silent", cx:x, cy:y, r:size});
+    add("text", {x, y:y-size-2, "text-anchor":"middle"}, (SYSTEMS[s.gnssID] ?? "?") + String(s.satelliteID).padStart(2, "0"));
+  }
 }
 
 async function load() {
