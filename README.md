@@ -10,6 +10,14 @@ a sky view, satellite signal levels, and a summary of NTP clients (counts, dropp
 and the ten busiest addresses). gpsfeed and chrony can be started, stopped and
 restarted from the page.
 
+## Uninstall
+
+    sudo sh uninstall.sh
+
+This removes the service, program files, `sudo` rule, password, history and the
+`gpsstatus` user. Add `--keep-data` to keep the password, history and user for a
+later reinstall. gpsctl, gpsfeed and chrony are not touched.
+
 ## Graphs
 
 `/graphs` (linked from the status page) shows clock offset, frequency error, CPU
