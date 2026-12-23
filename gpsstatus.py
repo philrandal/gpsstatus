@@ -3,14 +3,17 @@
 
 A background thread collects the state every INTERVAL seconds, and page loads only
 read the last result. The one thing a browser can change is to start, stop or
-restart gpsfeed or chrony, which needs the password in PASSWORD_FILE.
+restart gpsfeed or chrony, which needs the password whose hash is in PASSWORD_FILE.
 """
+import getpass
+import hashlib
 import hmac
 import ipaddress
 import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -204,14 +207,48 @@ def collector():
         wake.clear()
 
 
+def hash_password(password, salt=None):
+    salt = salt or os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1)
+    return "scrypt$%s$%s" % (salt.hex(), digest.hex())
+
+
+def matches(given, stored):
+    try:
+        kind, salt, _ = stored.split("$")
+        return kind == "scrypt" and hmac.compare_digest(hash_password(given, bytes.fromhex(salt)), stored)
+    except ValueError:
+        return False
+
+
+def set_password():
+    """For the installer: hash an old plain-text password file, or ask for a new password."""
+    try:
+        with open(PASSWORD_FILE) as fh:
+            old = fh.read().strip()
+    except FileNotFoundError:
+        old = ""
+    if old.startswith("scrypt$"):
+        return
+    password = old
+    if not password:
+        password = getpass.getpass("Choose a password for the buttons: ").strip()
+        if not password or getpass.getpass("Type it again: ").strip() != password:
+            sys.exit("Passwords empty or different, nothing more installed")
+    tmp = PASSWORD_FILE + ".tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write(hash_password(password) + "\n")
+    os.replace(tmp, PASSWORD_FILE)
+
+
 def password_ok(given):
     try:
-        with open(PASSWORD_FILE, "rb") as fh:
-            wanted = fh.read().strip()
+        with open(PASSWORD_FILE) as fh:
+            stored = fh.read().strip()
     except OSError:
         return False
     with guessing:
-        ok = bool(wanted) and hmac.compare_digest(given.encode(), wanted)
+        ok = matches(given, stored)
         if not ok:
             time.sleep(2)
     return ok
@@ -288,6 +325,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--set-password"]:
+        set_password()
+        sys.exit()
     history.load()
     threading.Thread(target=collector, daemon=True).start()
     Server(LISTEN, Handler).serve_forever()
