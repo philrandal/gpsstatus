@@ -110,6 +110,11 @@ class Verdict(Base):
             self.fake.cockpit = state
             self.assertEqual(gpsstatus.collect()["cockpit"], shown, state)
 
+    def test_version_is_published_and_matches_the_readme(self):
+        self.assertEqual(gpsstatus.collect()["version"], gpsstatus.VERSION)
+        with open(os.path.join(ROOT, "README.md")) as fh:
+            self.assertEqual(fh.readline().strip(), "# gpsstatus " + gpsstatus.VERSION)
+
     def test_position_is_never_published(self):
         self.assertNotIn("latitude", json.dumps(gpsstatus.collect()))
 

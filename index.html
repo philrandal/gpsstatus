@@ -57,6 +57,7 @@ a{color:#2f81f7}
 <p class="note">North is up, the centre is overhead. Filled: used. Hollow: not used. Larger: stronger. Small grey: no signal. G GPS, E Galileo, R GLONASS, C BeiDou, S SBAS, J QZSS.</p></div>
 <div class="card"><h2>Signal (C/N0, dBHz)</h2><div id="sats"></div><p class="note">Grey: seen but not used.</p></div>
 <p class="note" id="age"></p>
+<p class="note" id="version"></p>
 <script>
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text ?? ""; if (cls) e.className = cls; return e; };
@@ -117,6 +118,7 @@ function show(d) {
     row.append(el("span", s.gnssID + " " + s.satelliteID), track, el("span", s.CNo));
     return row;
   }));
+  $("version").textContent = d.version ? "gpsstatus " + d.version : "";
   $("age").textContent = "Reading taken " + d.age_s + " s ago";
 }
 
