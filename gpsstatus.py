@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
+VERSION = "1.0.0"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
@@ -133,7 +134,7 @@ def client_summary():
 
 
 def collect():
-    data, bad, warn = {"host": socket.gethostname()}, [], []
+    data, bad, warn = {"version": VERSION, "host": socket.gethostname()}, [], []
 
     def get(key, label, func, *args):
         try:
