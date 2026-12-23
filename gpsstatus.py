@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
@@ -149,6 +149,7 @@ def collect():
     get("sources", "chrony sources", chrony_sources)
     data["clients"] = client_summary()
     data["cockpit"] = cockpit_enabled()
+    data["controls"] = os.path.exists(PASSWORD_FILE)   # no password, no buttons
     get("fix", "GPS fix", gpsctl, "fix")
     get("satellites", "Satellites", gpsctl, "satellites")
     get("hardware", "Antenna", gpsctl, "hardware")
@@ -248,9 +249,14 @@ def set_password():
         return
     password = old
     if not password:
-        password = getpass.getpass("Choose a password for the buttons: ").strip()
-        if not password or getpass.getpass("Type it again: ").strip() != password:
-            sys.exit("Passwords empty or different, nothing more installed")
+        password = getpass.getpass("Choose a password for the buttons (blank for view only): ").strip()
+        if not password:
+            if os.path.exists(PASSWORD_FILE):       # an empty file would still show buttons
+                os.remove(PASSWORD_FILE)
+            print("No password: the page will have no buttons")
+            return
+        if getpass.getpass("Type it again: ").strip() != password:
+            sys.exit("Passwords are different, nothing more installed")
     tmp = PASSWORD_FILE + ".tmp"
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
         fh.write(hash_password(password) + "\n")

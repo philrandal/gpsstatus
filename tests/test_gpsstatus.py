@@ -115,6 +115,11 @@ class Verdict(Base):
         with open(os.path.join(ROOT, "README.md")) as fh:
             self.assertEqual(fh.readline().strip(), "# gpsstatus " + gpsstatus.VERSION)
 
+    def test_buttons_are_offered_only_with_a_password_file(self):
+        self.assertFalse(gpsstatus.collect()["controls"])
+        open(gpsstatus.PASSWORD_FILE, "w").close()
+        self.assertTrue(gpsstatus.collect()["controls"])
+
     def test_position_is_never_published(self):
         self.assertNotIn("latitude", json.dumps(gpsstatus.collect()))
 
@@ -200,6 +205,13 @@ class Password(Base):
         gpsstatus.set_password()
         with open(gpsstatus.PASSWORD_FILE) as fh:
             self.assertEqual(fh.read(), first)
+
+
+    def test_blank_password_means_view_only(self):
+        open(gpsstatus.PASSWORD_FILE, "w").close()
+        with mock.patch.object(gpsstatus.getpass, "getpass", return_value=""), mock.patch("builtins.print"):
+            gpsstatus.set_password()
+        self.assertFalse(os.path.exists(gpsstatus.PASSWORD_FILE))
 
 
 class Web(Base):
