@@ -32,6 +32,7 @@ class Fake:
         self.active = {"gpsfeed": "active", "chrony": "active"}
         self.valid, self.used, self.antenna, self.jamming = True, 11, "OK", "OK"
         self.failing = set()
+        self.cockpit = "enabled"
         self.commands = []
 
     def __call__(self, *cmd, timeout=8):
@@ -51,6 +52,8 @@ class Fake:
         if name == "hostname":
             return "192.168.1.10 fd00::1 \n"
         if name == "systemctl":
+            if "cockpit.socket" in cmd:
+                return "UnitFileState=%s\n" % self.cockpit
             unit = cmd[2].split(".")[0]
             return ("ActiveState=%s\nSubState=x\nNRestarts=0\n"
                     "ActiveEnterTimestampMonotonic=1000000\n" % self.active[unit])
@@ -101,6 +104,11 @@ class Verdict(Base):
         data = self.check("ok")
         self.assertEqual(data["problems"], [])
         self.assertEqual(data["addresses"], ["192.168.1.10"])
+
+    def test_cockpit_button_needs_an_enabled_socket(self):
+        for state, shown in (("enabled", True), ("disabled", False), ("", False)):
+            self.fake.cockpit = state
+            self.assertEqual(gpsstatus.collect()["cockpit"], shown, state)
 
     def test_position_is_never_published(self):
         self.assertNotIn("latitude", json.dumps(gpsstatus.collect()))

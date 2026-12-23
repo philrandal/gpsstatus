@@ -100,6 +100,14 @@ def units():
     return out
 
 
+def cockpit_enabled():
+    """True if Cockpit is installed and its socket is enabled; a server without it is not a fault."""
+    try:
+        return run("systemctl", "show", "cockpit.socket", "-p", "UnitFileState").strip() == "UnitFileState=enabled"
+    except Exception:
+        return False
+
+
 def read_clients():
     clients = []
     for line in run("sudo", "-n", CHRONYC, "-n", "-c", "clients").strip().splitlines():
@@ -139,6 +147,7 @@ def collect():
     get("tracking", "chrony", chrony_tracking)
     get("sources", "chrony sources", chrony_sources)
     data["clients"] = client_summary()
+    data["cockpit"] = cockpit_enabled()
     get("fix", "GPS fix", gpsctl, "fix")
     get("satellites", "Satellites", gpsctl, "satellites")
     get("hardware", "Antenna", gpsctl, "hardware")
