@@ -25,6 +25,10 @@ temperature, satellites used, average signal and NTP requests per minute over
 1 hour, 24 hours or 7 days. One reading a minute is kept for 7 days in
 `/var/lib/gpsstatus/history.csv`. The offset is the largest seen in each minute.
 
+If Cockpit is installed and `cockpit.socket` is enabled, the status page has a
+button at the top right that opens `https://<server>:9090/`, using the same name
+or address as the status page.
+
 ## Requirements
 
 * Python 3, `sudo` and systemd
