@@ -42,7 +42,7 @@ a{color:#2f81f7}
 </style>
 </head>
 <body>
-<div class="card"><h1 id="host">Time server</h1><div class="note" id="uptime"></div><p style="margin:6px 0 0"><a href="graphs">Graphs &rarr;</a></p></div>
+<div class="card"><h1 id="host">Time server</h1><div class="note" id="ip"></div><div class="note" id="uptime"></div><p style="margin:6px 0 0"><a href="graphs">Graphs &rarr;</a></p></div>
 <div id="head" class="card warn"><h1 id="verdict">Loading</h1><ul id="problems"></ul></div>
 <div class="card"><h2>Services (systemd)</h2><table id="units"></table>
 <p><input id="pw" type="password" placeholder="Password for buttons" autocomplete="current-password"></p>
@@ -75,6 +75,7 @@ function show(d) {
        stale ? "Data is stale" : {ok:"Healthy", warn:"Check this", bad:"Not healthy"}[d.level],
        d.problems);
   if (d.host) { $("host").textContent = d.host; document.title = d.host + " status"; }
+  $("ip").textContent = (d.addresses ?? []).join(", ");
   $("uptime").textContent = d.uptime_s != null ? "Up " + span(d.uptime_s) : "";
   rows("units", (d.units ?? []).map(u => [u.name,
     u.active + " (" + u.sub + ")" + (u.for_s != null ? ", " + span(u.for_s) : "") + (u.restarts ? ", restarts: " + u.restarts : "")]));

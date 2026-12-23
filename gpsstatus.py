@@ -81,6 +81,11 @@ def uptime():
         return float(fh.read().split()[0])
 
 
+def addresses():
+    # IPv4 only, as that is all the page is served on
+    return [a for a in run("hostname", "-I").split() if ":" not in a]
+
+
 def units():
     out = []
     for name in SERVICES:
@@ -128,6 +133,7 @@ def collect():
         except Exception as e:  # shown on the page, never fatal
             warn.append("%s: %s" % (label, e))
 
+    get("addresses", "IP address", addresses)
     get("uptime_s", "uptime", uptime)
     get("units", "systemd", units)
     get("tracking", "chrony", chrony_tracking)
