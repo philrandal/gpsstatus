@@ -20,9 +20,11 @@ later reinstall. gpsctl, gpsfeed and chrony are not touched.
 
 ## Graphs
 
-`/graphs` (linked from the status page) shows stratum, clock offset, RMS offset, PPS jitter, frequency error, skew, CPU
-temperature, satellites used, average signal and NTP requests per minute over
-1 hour, 24 hours or 7 days. One reading a minute is kept for 7 days in
+`/graphs` (linked from the status page) has two groups of graphs. **chrony:**
+stratum, clock offset, RMS offset, PPS jitter, frequency error, skew, CPU
+temperature and NTP requests per minute. **GPS receiver:** time accuracy, noise,
+satellites used and average signal. Each can show 1 hour, 24 hours or 7 days.
+One reading a minute is kept for 7 days in
 `/var/lib/gpsstatus/history.csv`. The offset is the largest seen in each minute.
 
 If Cockpit is installed and `cockpit.socket` is enabled, the status page has a

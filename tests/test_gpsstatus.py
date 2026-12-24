@@ -267,11 +267,12 @@ class Web(Base):
 
 
 class History(Base):
-    def reading(self, offset, total, leap="Normal", stratum=1):
+    def reading(self, offset, total, leap="Normal", stratum=1, valid=True):
         return {"tracking": {"leap": leap, "stratum": stratum, "offset_s": offset, "freq_ppm": -3.0, "rms_offset_s": 8e-8, "skew_ppm": 0.006},
-                "fix": {"number_of_satellites_used": 10},
+                "fix": {"fix": {"valid": valid}, "number_of_satellites_used": 10, "time": {"accuracy_ns": 6}},
                 "satellites": {"satellites": [{"CNo": 40, "used": True}, {"CNo": 10, "used": False}]},
-                "clients": {"requests": total}, "pps_jitter_s": 2.5e-7}
+                "clients": {"requests": total}, "pps_jitter_s": 2.5e-7,
+                "hardware": {"noise_per_ms": 98}}
 
     def test_keeps_the_largest_offset_of_each_minute(self):
         history.record(self.reading(1e-7, 100))        # writes the first row
@@ -296,7 +297,7 @@ class History(Base):
     def test_request_rate_and_counter_reset(self):
         now = 1_000_000
         for i, total in enumerate((100, 130, 5)):
-            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total, None, None, None, None))
+            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total, None, None, None, None, None, None))
         out = history.series(HOUR, now)
         self.assertEqual(out["requests_min"], [None, 30, None])
 
@@ -304,6 +305,12 @@ class History(Base):
         history.record(self.reading(1e-7, 100))
         out = history.series(HOUR)
         self.assertEqual(out["rms_offset_s"], [8e-8])
+
+    def test_receiver_noise_and_time_accuracy(self):
+        history.record(self.reading(1e-7, 100))
+        history.last_row = -1e9
+        history.record(self.reading(1e-7, 100, valid=False))
+        self.assertEqual([(r[-2], r[-1]) for r in history.rows], [(98, 6), (98, None)])
 
     def test_keeps_the_worst_stratum_of_each_minute(self):
         history.record(self.reading(1e-7, 100))
@@ -313,7 +320,7 @@ class History(Base):
         history.record(self.reading(1e-7, 100))
         history.last_row = -1e9
         history.record(self.reading(0.0, 100, "Not synchronised", 0))
-        self.assertEqual([r[-1] for r in history.rows], [1, 3, 16])
+        self.assertEqual([r[10] for r in history.rows], [1, 3, 16])
         self.assertEqual(history.series(7 * 86400)["stratum"][-1], 16)
 
     def test_jitter_and_skew_are_recorded(self):
@@ -332,7 +339,7 @@ class History(Base):
     def test_long_spans_are_reduced(self):
         now = 1_000_000
         for i in range(2000):
-            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i, 8e-8, 0.006, 2.5e-7, 1))
+            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i, 8e-8, 0.006, 2.5e-7, 1, 98, 6))
         self.assertLessEqual(len(history.series(7 * 86400, now)["t"]), history.BUCKETS + 1)
 
 

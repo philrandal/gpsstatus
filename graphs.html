@@ -10,6 +10,7 @@
 body{margin:0 auto;max-width:34rem;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
 a{color:var(--series)}
 .card{background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+h3{font-size:1.1rem;margin:20px 0 8px}
 h2{font-size:.8rem;text-transform:uppercase;color:var(--dim);margin:0}
 .value{font-size:.9rem;margin:2px 0 6px;min-height:1.3em;font-variant-numeric:tabular-nums}
 .ranges{display:flex;gap:8px;margin:12px 0}
@@ -44,16 +45,18 @@ const make = (tag, attrs = {}, text) => {
 const dur = s => { const a = Math.abs(s); return a === 0 ? "0" : a < 1e-6 ? +(s*1e9).toPrecision(3)+" ns" : a < 1e-3 ? +(s*1e6).toPrecision(3)+" µs" : +(s*1e3).toPrecision(3)+" ms"; };
 const num = (digits, unit = "") => v => +v.toFixed(digits) + unit;
 const CHARTS = [
-  {key:"stratum", title:"Stratum (1 = locked to PPS)", fmt:v => v >= 16 ? "unsync" : +v.toFixed(0) + "", levels:true},
+  {group:"chrony", key:"stratum", title:"Stratum (1 = locked to PPS)", fmt:v => v >= 16 ? "unsync" : +v.toFixed(0) + "", levels:true},
   {key:"offset_s", title:"Clock offset", fmt:dur, minSpan:1e-7},
   {key:"rms_offset_s", title:"RMS offset", fmt:dur, minSpan:1e-7, zero:true},
   {key:"pps_jitter_s", title:"PPS jitter", fmt:dur, minSpan:1e-7, zero:true},
   {key:"freq_ppm", title:"Frequency error", fmt:num(3, " ppm"), minSpan:.02},
   {key:"skew_ppm", title:"Skew", fmt:num(3, " ppm"), minSpan:.01, zero:true},
   {key:"cpu_c", title:"CPU temperature", fmt:num(1, " °C"), minSpan:4},
+  {key:"requests_min", title:"NTP requests per minute", fmt:num(1), minSpan:4, zero:true},
+  {group:"GPS receiver", key:"time_accuracy_ns", title:"GPS time accuracy", fmt:num(0, " ns"), minSpan:4, zero:true},
+  {key:"noise", title:"Receiver noise", fmt:num(0), minSpan:10},
   {key:"sats", title:"Satellites used", fmt:num(1), minSpan:4},
   {key:"signal_dbhz", title:"Average signal of used satellites", fmt:num(1, " dBHz"), minSpan:6},
-  {key:"requests_min", title:"NTP requests per minute", fmt:num(1), minSpan:4, zero:true},
 ];
 const W = 320, H = 110, LEFT = 58, RIGHT = 6, TOP = 6, BOTTOM = 18;
 let span = 86400, data = null, pointed = null, request = 0;
@@ -61,8 +64,14 @@ let span = 86400, data = null, pointed = null, request = 0;
 const when = t => new Date(t*1000).toLocaleString([], span > 86400 ? {weekday:"short", hour:"2-digit", minute:"2-digit"} : {hour:"2-digit", minute:"2-digit"});
 
 function draw() {
-  $("charts").replaceChildren(...CHARTS.map(c => {
-    const values = data[c.key], card = make("div", {class:"card"});
+  $("charts").replaceChildren(...CHARTS.flatMap(c => {
+    const card = chart(c);
+    return c.group ? [make("h3", {}, c.group), card] : [card];
+  }));
+}
+
+function chart(c) {
+    const values = data[c.key] ?? [], card = make("div", {class:"card"});
     const known = values.map((v, i) => v === null ? -1 : i).filter(i => i >= 0);
     card.append(make("h2", {}, c.title));
     if (!known.length) { card.append(make("div", {class:"value"}, "No readings yet")); return card; }
@@ -102,7 +111,6 @@ function draw() {
     svg.append(make("circle", {class:"dot", cx:x(data.t[at]), cy:y(values[at]), r:4}));
     card.append(svg);
     return card;
-  }));
 }
 
 function table() {
