@@ -1,4 +1,4 @@
-# gpsstatus 1.0.2
+# gpsstatus 1.0.3
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
@@ -10,6 +10,12 @@ a sky view, satellite signal levels, and a summary of NTP clients (counts, dropp
 and the ten busiest addresses). gpsfeed and chrony can be started, stopped and
 restarted from the page.
 
+## CPU affinity
+
+On a machine with four or more cores the installer keeps gpsstatus, and the
+programs it starts, on cores 1 to 3, leaving core 0 to the PPS interrupt. This
+lowered PPS jitter on a Raspberry Pi 5.
+
 ## Uninstall
 
     sudo sh uninstall.sh
@@ -20,7 +26,7 @@ later reinstall. gpsctl, gpsfeed and chrony are not touched.
 
 ## Graphs
 
-`/graphs` (linked from the status page) has two groups of graphs. **chrony:**
+`/graphs` (linked from the status page) has two tabs of graphs. **chrony:**
 stratum, clock offset, RMS offset, PPS jitter, frequency error, skew, CPU
 temperature and NTP requests per minute. **GPS receiver:** time accuracy, noise,
 satellites used and average signal. Each can show 1 hour, 24 hours or 7 days.

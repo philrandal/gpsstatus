@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(

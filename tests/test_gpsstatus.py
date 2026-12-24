@@ -353,6 +353,7 @@ class Installer(unittest.TestCase):
         with open(path) as fh:
             script = fh.read()
         for installed in ("/opt/gpsstatus", "/etc/systemd/system/gpsstatus.service",
+                          "gpsstatus.service.d/cpu-affinity.conf",
                           "/etc/sudoers.d/gpsstatus", "/etc/gpsstatus.password", "/var/lib/gpsstatus"):
             self.assertIn(installed, script)
 

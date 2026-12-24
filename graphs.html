@@ -10,7 +10,6 @@
 body{margin:0 auto;max-width:34rem;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
 a{color:var(--series)}
 .card{background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:12px}
-h3{font-size:1.1rem;margin:20px 0 8px}
 h2{font-size:.8rem;text-transform:uppercase;color:var(--dim);margin:0}
 .value{font-size:.9rem;margin:2px 0 6px;min-height:1.3em;font-variant-numeric:tabular-nums}
 .ranges{display:flex;gap:8px;margin:12px 0}
@@ -29,6 +28,7 @@ td,th{padding:2px 6px;border-top:1px solid var(--line);text-align:right;white-sp
 </head>
 <body>
 <p><a href="/">&larr; Status</a></p>
+<div class="ranges" id="tabs"></div>
 <div class="ranges" id="ranges"></div>
 <div id="charts"></div>
 <p class="note" id="info">Loading</p>
@@ -59,15 +59,20 @@ const CHARTS = [
   {key:"signal_dbhz", title:"Average signal of used satellites", fmt:num(1, " dBHz"), minSpan:6},
 ];
 const W = 320, H = 110, LEFT = 58, RIGHT = 6, TOP = 6, BOTTOM = 18;
+// each chart with a "group" starts a tab, which holds it and those after it
+const TABS = CHARTS.filter(c => c.group).map(c => ({name:c.group, id:c.group === "chrony" ? "chrony" : "gps"}));
+let current = "";
+for (const c of CHARTS) { current = c.group ?? current; c.tab = TABS.find(t => t.name === current).id; }
+// the tab is kept in the address, so a reload or a bookmark opens the same one
+const tabFromAddress = () => location.hash === "#gps" ? "gps" : "chrony";
+let tab = tabFromAddress();
+const shown = () => CHARTS.filter(c => c.tab === tab);
 let span = 86400, data = null, pointed = null, request = 0;
 
 const when = t => new Date(t*1000).toLocaleString([], span > 86400 ? {weekday:"short", hour:"2-digit", minute:"2-digit"} : {hour:"2-digit", minute:"2-digit"});
 
 function draw() {
-  $("charts").replaceChildren(...CHARTS.flatMap(c => {
-    const card = chart(c);
-    return c.group ? [make("h3", {}, c.group), card] : [card];
-  }));
+  $("charts").replaceChildren(...shown().map(chart));
 }
 
 function chart(c) {
@@ -115,10 +120,10 @@ function chart(c) {
 
 function table() {
   const head = make("tr");
-  head.append(make("th", {}, "Time"), ...CHARTS.map(c => make("th", {}, c.title)));
+  head.append(make("th", {}, "Time"), ...shown().map(c => make("th", {}, c.title)));
   $("table").replaceChildren(head, ...data.t.map((t, i) => {
     const tr = make("tr");
-    tr.append(make("td", {}, when(t)), ...CHARTS.map(c => make("td", {}, data[c.key][i] === null ? "-" : c.fmt(data[c.key][i]))));
+    tr.append(make("td", {}, when(t)), ...shown().map(c => make("td", {}, data[c.key][i] === null ? "-" : c.fmt(data[c.key][i]))));
     return tr;
   }).reverse());
 }
@@ -160,6 +165,19 @@ for (const [label, seconds] of [["1 hour", 3600], ["24 hours", 86400], ["7 days"
   };
   $("ranges").append(b);
 }
+// switching tabs keeps the time range and the touched moment, so the two can be compared
+function showTab() {
+  for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  if (data) { draw(); table(); }
+}
+for (const t of TABS) {
+  const b = make("button", {"data-tab":t.id}, t.name);
+  b.onclick = () => { tab = t.id; history.replaceState(null, "", "#" + tab); showTab(); };
+  $("tabs").append(b);
+}
+addEventListener("hashchange", () => { tab = tabFromAddress(); showTab(); });
+showTab();
+
 load();
 setInterval(load, 60000);
 </script>
