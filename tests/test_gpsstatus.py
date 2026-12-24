@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -262,7 +263,7 @@ class Web(Base):
 
 class History(Base):
     def reading(self, offset, total, leap="Normal"):
-        return {"tracking": {"leap": leap, "offset_s": offset, "freq_ppm": -3.0},
+        return {"tracking": {"leap": leap, "offset_s": offset, "freq_ppm": -3.0, "rms_offset_s": 8e-8},
                 "fix": {"number_of_satellites_used": 10},
                 "satellites": {"satellites": [{"CNo": 40, "used": True}, {"CNo": 10, "used": False}]},
                 "clients": {"requests": total}}
@@ -290,14 +291,26 @@ class History(Base):
     def test_request_rate_and_counter_reset(self):
         now = 1_000_000
         for i, total in enumerate((100, 130, 5)):
-            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total))
+            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total, None))
         out = history.series(HOUR, now)
         self.assertEqual(out["requests_min"], [None, 30, None])
+
+    def test_rms_offset_keeps_nanoseconds(self):
+        history.record(self.reading(1e-7, 100))
+        out = history.series(HOUR)
+        self.assertEqual(out["rms_offset_s"], [8e-8])
+
+    def test_history_from_an_older_version_is_kept(self):
+        with open(history.PATH, "w") as fh:
+            fh.write("%d,1e-07,-3,50,10,40,100\n" % time.time())
+        history.load()
+        self.assertEqual(len(history.rows), 1)
+        self.assertIsNone(history.series(HOUR)["rms_offset_s"][0])
 
     def test_long_spans_are_reduced(self):
         now = 1_000_000
         for i in range(2000):
-            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i))
+            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i, 8e-8))
         self.assertLessEqual(len(history.series(7 * 86400, now)["t"]), history.BUCKETS + 1)
 
 

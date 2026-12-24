@@ -20,7 +20,7 @@ later reinstall. gpsctl, gpsfeed and chrony are not touched.
 
 ## Graphs
 
-`/graphs` (linked from the status page) shows clock offset, frequency error, CPU
+`/graphs` (linked from the status page) shows clock offset, RMS offset, frequency error, CPU
 temperature, satellites used, average signal and NTP requests per minute over
 1 hour, 24 hours or 7 days. One reading a minute is kept for 7 days in
 `/var/lib/gpsstatus/history.csv`. The offset is the largest seen in each minute.

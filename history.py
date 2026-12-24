@@ -4,7 +4,7 @@ import os
 import threading
 import time
 
-FIELDS = ("time", "offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_total")
+FIELDS = ("time", "offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_total", "rms_offset_s")
 KEEP = 7 * 86400
 EVERY = 60
 BUCKETS = 300          # most points sent to the browser for one graph
@@ -29,6 +29,8 @@ def load():
                     row = tuple(float(v) if v else None for v in text.rstrip("\n").split(","))
                 except ValueError:
                     continue
+                if len(row) == len(FIELDS) - 1:      # written before the RMS offset was kept
+                    row += (None,)
                 if len(row) == len(FIELDS) and row[0] is not None and row[0] > time.time() - KEEP:
                     rows.append(row)
     except OSError:
@@ -63,7 +65,9 @@ def record(data):
            cpu_temperature(),
            fix["number_of_satellites_used"] if fix else None,
            round(sum(used) / len(used), 1) if used else None,
-           data.get("clients", {}).get("requests"))
+           data.get("clients", {}).get("requests"),
+           # chrony's own long-term average; meaningless while it is unsynchronised
+           tracking["rms_offset_s"] if tracking and tracking["leap"] != "Not synchronised" else None)
     peak = None
     with lock:
         rows.append(row)
@@ -97,8 +101,8 @@ def series(span, now=None):
                 rate = (total - previous[6]) * 60 / gap
         previous = r
         if r[0] > now - span:
-            buckets.setdefault(int(r[0] // size), []).append((r[0], r[1], r[2], r[3], r[4], r[5], rate))
-    names = ("offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_min")
+            buckets.setdefault(int(r[0] // size), []).append((r[0], r[1], r[2], r[3], r[4], r[5], rate, r[7]))
+    names = ("offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_min", "rms_offset_s")
     out = {"now": round(now), "span": span, "step": size, "t": []}
     out.update((n, []) for n in names)
     for key in sorted(buckets):
@@ -110,6 +114,8 @@ def series(span, now=None):
                 out[name].append(None)
             elif name == "offset_s":
                 out[name].append(max(values, key=abs))
+            elif name == "rms_offset_s":      # nanoseconds: rounding would lose them
+                out[name].append(sum(values) / len(values))
             else:
                 out[name].append(round(sum(values) / len(values), 4))
     return out

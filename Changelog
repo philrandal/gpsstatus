@@ -1,3 +1,6 @@
+Unreleased - Phil Randal and Claude
+    Graph chrony's RMS offset. Existing history is kept.
+
 2026-12-23 - Phil Randal and Claude - Release 1.0.1
     The password field and service buttons are hidden when there is no password file.
     The installer accepts a blank password for a view-only page, and then allows no systemctl commands.

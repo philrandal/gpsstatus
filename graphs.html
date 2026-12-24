@@ -45,6 +45,7 @@ const dur = s => { const a = Math.abs(s); return a === 0 ? "0" : a < 1e-6 ? +(s*
 const num = (digits, unit = "") => v => +v.toFixed(digits) + unit;
 const CHARTS = [
   {key:"offset_s", title:"Clock offset", fmt:dur, minSpan:1e-7},
+  {key:"rms_offset_s", title:"RMS offset", fmt:dur, minSpan:1e-7, zero:true},
   {key:"freq_ppm", title:"Frequency error", fmt:num(3, " ppm"), minSpan:.02},
   {key:"cpu_c", title:"CPU temperature", fmt:num(1, " °C"), minSpan:4},
   {key:"sats", title:"Satellites used", fmt:num(1), minSpan:4},
