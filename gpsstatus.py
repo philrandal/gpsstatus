@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
@@ -58,7 +58,17 @@ def run(*cmd, timeout=8):
 def chrony_tracking():
     f = run("chronyc", "-c", "tracking").strip().split(",")
     return {"reference": f[1], "stratum": int(f[2]), "offset_s": float(f[4]),
-            "rms_offset_s": float(f[6]), "freq_ppm": float(f[7]), "leap": f[13]}
+            "rms_offset_s": float(f[6]), "freq_ppm": float(f[7]), "skew_ppm": float(f[9]), "leap": f[13]}
+
+
+def pps_jitter():
+    """chrony's standard deviation of the PPS samples, or None if there is no PPS source."""
+    for line in run("chronyc", "-c", "sourcestats").strip().splitlines():
+        f = line.split(",")
+        # name, points, runs, span, frequency, skew, offset, standard deviation
+        if f[0] == "PPS" and int(f[1]) > 1:
+            return float(f[7])
+    return None
 
 
 def chrony_sources():
@@ -147,6 +157,7 @@ def collect():
     get("units", "systemd", units)
     get("tracking", "chrony", chrony_tracking)
     get("sources", "chrony sources", chrony_sources)
+    get("pps_jitter_s", "PPS jitter", pps_jitter)
     data["clients"] = client_summary()
     data["cockpit"] = cockpit_enabled()
     data["controls"] = os.path.exists(PASSWORD_FILE)   # no password, no buttons

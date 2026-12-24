@@ -1,4 +1,4 @@
-# gpsstatus 1.0.1
+# gpsstatus 1.0.2
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
@@ -20,7 +20,7 @@ later reinstall. gpsctl, gpsfeed and chrony are not touched.
 
 ## Graphs
 
-`/graphs` (linked from the status page) shows clock offset, RMS offset, frequency error, CPU
+`/graphs` (linked from the status page) shows stratum, clock offset, RMS offset, PPS jitter, frequency error, skew, CPU
 temperature, satellites used, average signal and NTP requests per minute over
 1 hour, 24 hours or 7 days. One reading a minute is kept for 7 days in
 `/var/lib/gpsstatus/history.csv`. The offset is the largest seen in each minute.
