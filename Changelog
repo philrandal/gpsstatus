@@ -1,5 +1,6 @@
-Unreleased - Phil Randal and Claude
-    Graph receiver noise and GPS time accuracy, and group the graphs under chrony and GPS receiver.
+2026-12-24 - Phil Randal and Claude - Release 1.0.3
+    Graph receiver noise and GPS time accuracy, and show the graphs on separate chrony and GPS receiver tabs.
+    Keep gpsstatus off CPU0 on machines with four or more cores, which lowers PPS jitter.
 
 2026-12-24 - Phil Randal and Claude - Release 1.0.2
     Graph stratum, and chrony's RMS offset, PPS jitter and skew. Existing history is kept.

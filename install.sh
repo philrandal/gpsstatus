@@ -33,6 +33,15 @@ rm -f "$rules"
 install -d /opt/gpsstatus
 install -m 644 gpsstatus.py history.py index.html graphs.html /opt/gpsstatus/
 install -m 644 gpsstatus.service /etc/systemd/system/
+# keep this service and the programs it starts off CPU0, which handles the PPS interrupt;
+# doing so lowered the PPS jitter on a Pi 5
+dropin=/etc/systemd/system/gpsstatus.service.d
+if [ "$(getconf _NPROCESSORS_ONLN)" -ge 4 ]; then
+  install -d "$dropin"
+  printf '[Service]\nCPUAffinity=1 2 3\n' > "$dropin/cpu-affinity.conf"
+else
+  rm -f "$dropin/cpu-affinity.conf"
+fi
 systemctl daemon-reload
 systemctl enable gpsstatus.service
 systemctl restart gpsstatus.service
