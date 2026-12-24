@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -59,6 +60,8 @@ class Fake:
                     "ActiveEnterTimestampMonotonic=1000000\n" % self.active[unit])
         if name == "chronyc" and "tracking" in cmd:
             return "50505300,%s,1,1.0,%r,0,4e-7,-3.1,0,0,0,0,4,%s\n" % (self.reference, self.offset, self.leap)
+        if name == "chronyc" and "sourcestats" in cmd:
+            return "GPS,20,9,300,0.1,0.2,0.003,0.0004\nPPS,16,8,60,0.01,0.02,1e-9,2.5e-7\n"
         if name == "chronyc":
             return "".join("#,%s,%s,0,4,%s,%s,0.001,0.001,0.1\n" % (s[0], n, s[1], s[2])
                            for n, s in (("GPS", self.gps), ("PPS", self.pps)))
@@ -88,7 +91,7 @@ class Base(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         history.rows.clear()
-        history.peak, history.last_row, history.last_trim = None, -1e9, -1e9
+        history.peak, history.worst, history.last_row, history.last_trim = None, None, -1e9, -1e9
 
 
 class Verdict(Base):
@@ -163,6 +166,9 @@ class Verdict(Base):
     def test_pps_not_selected(self):
         data = self.check("warn", "PPS is not selected", pps=("-", "377", "3"))
         self.assertEqual([s["alert"] for s in data["sources"]], [False, True])
+
+    def test_pps_jitter(self):
+        self.assertEqual(gpsstatus.collect()["pps_jitter_s"], 2.5e-7)
 
     def test_client_summary(self):
         clients = gpsstatus.collect()["clients"]
@@ -261,11 +267,11 @@ class Web(Base):
 
 
 class History(Base):
-    def reading(self, offset, total, leap="Normal"):
-        return {"tracking": {"leap": leap, "offset_s": offset, "freq_ppm": -3.0},
+    def reading(self, offset, total, leap="Normal", stratum=1):
+        return {"tracking": {"leap": leap, "stratum": stratum, "offset_s": offset, "freq_ppm": -3.0, "rms_offset_s": 8e-8, "skew_ppm": 0.006},
                 "fix": {"number_of_satellites_used": 10},
                 "satellites": {"satellites": [{"CNo": 40, "used": True}, {"CNo": 10, "used": False}]},
-                "clients": {"requests": total}}
+                "clients": {"requests": total}, "pps_jitter_s": 2.5e-7}
 
     def test_keeps_the_largest_offset_of_each_minute(self):
         history.record(self.reading(1e-7, 100))        # writes the first row
@@ -290,14 +296,43 @@ class History(Base):
     def test_request_rate_and_counter_reset(self):
         now = 1_000_000
         for i, total in enumerate((100, 130, 5)):
-            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total))
+            history.rows.append((now - 120 + i * 60, None, None, None, None, None, total, None, None, None, None))
         out = history.series(HOUR, now)
         self.assertEqual(out["requests_min"], [None, 30, None])
+
+    def test_rms_offset_keeps_nanoseconds(self):
+        history.record(self.reading(1e-7, 100))
+        out = history.series(HOUR)
+        self.assertEqual(out["rms_offset_s"], [8e-8])
+
+    def test_keeps_the_worst_stratum_of_each_minute(self):
+        history.record(self.reading(1e-7, 100))
+        history.record(self.reading(1e-7, 100, stratum=3))     # between rows
+        history.record(self.reading(1e-7, 100))
+        history.last_row = -1e9
+        history.record(self.reading(1e-7, 100))
+        history.last_row = -1e9
+        history.record(self.reading(0.0, 100, "Not synchronised", 0))
+        self.assertEqual([r[-1] for r in history.rows], [1, 3, 16])
+        self.assertEqual(history.series(7 * 86400)["stratum"][-1], 16)
+
+    def test_jitter_and_skew_are_recorded(self):
+        history.record(self.reading(1e-7, 100))
+        out = history.series(HOUR)
+        self.assertEqual((out["pps_jitter_s"], out["skew_ppm"]), ([2.5e-7], [0.006]))
+
+    def test_history_from_an_older_version_is_kept(self):
+        with open(history.PATH, "w") as fh:
+            fh.write("%d,1e-07,-3,50,10,40,100\n" % (time.time() - 60))       # 1.0.x
+            fh.write("%d,1e-07,-3,50,10,40,100,8e-08\n" % time.time())        # with RMS offset
+        history.load()
+        self.assertEqual([len(r) for r in history.rows], [len(history.FIELDS)] * 2)
+        self.assertIsNone(history.series(HOUR)["rms_offset_s"][0])
 
     def test_long_spans_are_reduced(self):
         now = 1_000_000
         for i in range(2000):
-            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i))
+            history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i, 8e-8, 0.006, 2.5e-7, 1))
         self.assertLessEqual(len(history.series(7 * 86400, now)["t"]), history.BUCKETS + 1)
 
 

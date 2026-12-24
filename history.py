@@ -4,7 +4,8 @@ import os
 import threading
 import time
 
-FIELDS = ("time", "offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_total")
+FIELDS = ("time", "offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_total", "rms_offset_s",
+          "skew_ppm", "pps_jitter_s", "stratum")
 KEEP = 7 * 86400
 EVERY = 60
 BUCKETS = 300          # most points sent to the browser for one graph
@@ -14,6 +15,8 @@ TEMP = "/sys/class/thermal/thermal_zone0/temp"
 rows = collections.deque()
 lock = threading.Lock()
 peak = None            # largest offset seen since the last row, so spikes are not lost
+worst = None           # highest stratum seen since the last row, for the same reason
+UNSYNCHRONISED = 16    # NTP's stratum for "no time source"
 last_row = last_trim = 0.0
 
 
@@ -29,6 +32,8 @@ def load():
                     row = tuple(float(v) if v else None for v in text.rstrip("\n").split(","))
                 except ValueError:
                     continue
+                if 7 <= len(row) < len(FIELDS):      # written by an older version: fewer columns
+                    row += (None,) * (len(FIELDS) - len(row))
                 if len(row) == len(FIELDS) and row[0] is not None and row[0] > time.time() - KEEP:
                     rows.append(row)
     except OSError:
@@ -45,8 +50,12 @@ def cpu_temperature():
 
 def record(data):
     """Called after every collection; writes a row once a minute."""
-    global peak, last_row, last_trim
+    global peak, worst, last_row, last_trim
     tracking = data.get("tracking")
+    if tracking:
+        unsync = tracking["leap"] == "Not synchronised"
+        stratum = UNSYNCHRONISED if unsync else tracking["stratum"]
+        worst = stratum if worst is None else max(worst, stratum)
     # an unsynchronised chrony reports an offset of zero, which is not a measurement
     if tracking and tracking["leap"] != "Not synchronised":
         if peak is None or abs(tracking["offset_s"]) > abs(peak):
@@ -63,8 +72,13 @@ def record(data):
            cpu_temperature(),
            fix["number_of_satellites_used"] if fix else None,
            round(sum(used) / len(used), 1) if used else None,
-           data.get("clients", {}).get("requests"))
-    peak = None
+           data.get("clients", {}).get("requests"),
+           # chrony's own long-term average; meaningless while it is unsynchronised
+           tracking["rms_offset_s"] if tracking and tracking["leap"] != "Not synchronised" else None,
+           tracking.get("skew_ppm") if tracking and tracking["leap"] != "Not synchronised" else None,
+           data.get("pps_jitter_s"),
+           worst)
+    peak = worst = None
     with lock:
         rows.append(row)
         while rows and rows[0][0] < row[0] - KEEP:
@@ -97,8 +111,9 @@ def series(span, now=None):
                 rate = (total - previous[6]) * 60 / gap
         previous = r
         if r[0] > now - span:
-            buckets.setdefault(int(r[0] // size), []).append((r[0], r[1], r[2], r[3], r[4], r[5], rate))
-    names = ("offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_min")
+            buckets.setdefault(int(r[0] // size), []).append((r[0], r[1], r[2], r[3], r[4], r[5], rate, r[7], r[8], r[9], r[10]))
+    names = ("offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_min", "rms_offset_s",
+             "skew_ppm", "pps_jitter_s", "stratum")
     out = {"now": round(now), "span": span, "step": size, "t": []}
     out.update((n, []) for n in names)
     for key in sorted(buckets):
@@ -110,6 +125,10 @@ def series(span, now=None):
                 out[name].append(None)
             elif name == "offset_s":
                 out[name].append(max(values, key=abs))
+            elif name == "stratum":           # the worst, so a short loss of PPS still shows
+                out[name].append(max(values))
+            elif name in ("rms_offset_s", "skew_ppm", "pps_jitter_s"):    # tiny: rounding would lose them
+                out[name].append(sum(values) / len(values))
             else:
                 out[name].append(round(sum(values) / len(values), 4))
     return out

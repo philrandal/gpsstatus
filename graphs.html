@@ -44,8 +44,12 @@ const make = (tag, attrs = {}, text) => {
 const dur = s => { const a = Math.abs(s); return a === 0 ? "0" : a < 1e-6 ? +(s*1e9).toPrecision(3)+" ns" : a < 1e-3 ? +(s*1e6).toPrecision(3)+" µs" : +(s*1e3).toPrecision(3)+" ms"; };
 const num = (digits, unit = "") => v => +v.toFixed(digits) + unit;
 const CHARTS = [
+  {key:"stratum", title:"Stratum (1 = locked to PPS)", fmt:v => v >= 16 ? "unsync" : +v.toFixed(0) + "", levels:true},
   {key:"offset_s", title:"Clock offset", fmt:dur, minSpan:1e-7},
+  {key:"rms_offset_s", title:"RMS offset", fmt:dur, minSpan:1e-7, zero:true},
+  {key:"pps_jitter_s", title:"PPS jitter", fmt:dur, minSpan:1e-7, zero:true},
   {key:"freq_ppm", title:"Frequency error", fmt:num(3, " ppm"), minSpan:.02},
+  {key:"skew_ppm", title:"Skew", fmt:num(3, " ppm"), minSpan:.01, zero:true},
   {key:"cpu_c", title:"CPU temperature", fmt:num(1, " °C"), minSpan:4},
   {key:"sats", title:"Satellites used", fmt:num(1), minSpan:4},
   {key:"signal_dbhz", title:"Average signal of used satellites", fmt:num(1, " dBHz"), minSpan:6},
@@ -66,9 +70,14 @@ function draw() {
       : known.reduce((a, b) => Math.abs(data.t[b]-pointed) < Math.abs(data.t[a]-pointed) ? b : a);
     card.append(make("div", {class:"value"}, c.fmt(values[at]) + (pointed === null ? " latest" : " at " + when(data.t[at]))));
     let lo = Math.min(...known.map(i => values[i])), hi = Math.max(...known.map(i => values[i]));
-    if (c.zero) lo = 0;
-    const pad = Math.max((hi - lo) * .1, c.minSpan / 2 - (hi - lo) / 2);
-    hi += pad; if (!c.zero) lo -= pad;
+    if (c.levels) {
+      // whole numbers only: an even top gives a whole number at the middle gridline too
+      lo = 0; hi = hi >= 16 ? 16 : 2 * Math.ceil((hi + 1) / 2);
+    } else {
+      if (c.zero) lo = 0;
+      const pad = Math.max((hi - lo) * .1, c.minSpan / 2 - (hi - lo) / 2);
+      hi += pad; if (!c.zero) lo -= pad;
+    }
     const x = t => LEFT + (t - (data.now - span)) / span * (W - LEFT - RIGHT);
     const y = v => TOP + (hi - v) / (hi - lo) * (H - TOP - BOTTOM);
     const svg = make("svg", {viewBox:`0 0 ${W} ${H}`, role:"img", "aria-label":c.title});
