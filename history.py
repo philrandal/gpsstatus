@@ -5,7 +5,7 @@ import threading
 import time
 
 FIELDS = ("time", "offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_total", "rms_offset_s",
-          "skew_ppm", "pps_jitter_s", "stratum")
+          "skew_ppm", "pps_jitter_s", "stratum", "noise", "time_accuracy_ns")
 KEEP = 7 * 86400
 EVERY = 60
 BUCKETS = 300          # most points sent to the browser for one graph
@@ -77,7 +77,10 @@ def record(data):
            tracking["rms_offset_s"] if tracking and tracking["leap"] != "Not synchronised" else None,
            tracking.get("skew_ppm") if tracking and tracking["leap"] != "Not synchronised" else None,
            data.get("pps_jitter_s"),
-           worst)
+           worst,
+           (data.get("hardware") or {}).get("noise_per_ms"),
+           # without a fix the receiver reports an enormous figure that would flatten the graph
+           fix["time"]["accuracy_ns"] if fix and fix.get("fix", {}).get("valid") else None)
     peak = worst = None
     with lock:
         rows.append(row)
@@ -111,9 +114,10 @@ def series(span, now=None):
                 rate = (total - previous[6]) * 60 / gap
         previous = r
         if r[0] > now - span:
-            buckets.setdefault(int(r[0] // size), []).append((r[0], r[1], r[2], r[3], r[4], r[5], rate, r[7], r[8], r[9], r[10]))
+            buckets.setdefault(int(r[0] // size), []).append((r[0], r[1], r[2], r[3], r[4], r[5], rate, r[7], r[8], r[9], r[10], r[11], r[12]))
     names = ("offset_s", "freq_ppm", "cpu_c", "sats", "signal_dbhz", "requests_min", "rms_offset_s",
-             "skew_ppm", "pps_jitter_s", "stratum")
+             "skew_ppm", "pps_jitter_s", "stratum",
+             "noise", "time_accuracy_ns")
     out = {"now": round(now), "span": span, "step": size, "t": []}
     out.update((n, []) for n in names)
     for key in sorted(buckets):
@@ -125,7 +129,7 @@ def series(span, now=None):
                 out[name].append(None)
             elif name == "offset_s":
                 out[name].append(max(values, key=abs))
-            elif name == "stratum":           # the worst, so a short loss of PPS still shows
+            elif name in ("stratum", "time_accuracy_ns"):   # the worst, so a short lapse still shows
                 out[name].append(max(values))
             elif name in ("rms_offset_s", "skew_ppm", "pps_jitter_s"):    # tiny: rounding would lose them
                 out[name].append(sum(values) / len(values))
