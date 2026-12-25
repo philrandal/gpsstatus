@@ -1,3 +1,6 @@
+Unreleased - Phil Randal and Claude
+    Sky plot: the satellite system letters are on their own line.
+
 2026-12-24 - Phil Randal and Claude - Release 1.0.3
     Graph receiver noise and GPS time accuracy, and show the graphs on separate chrony and GPS receiver tabs.
     Keep gpsstatus off CPU0 on machines with four or more cores, which lowers PPS jitter.
