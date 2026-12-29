@@ -67,7 +67,16 @@ for (const c of CHARTS) { current = c.group ?? current; c.tab = TABS.find(t => t
 const tabFromAddress = () => location.hash === "#gps" ? "gps" : "chrony";
 let tab = tabFromAddress();
 const shown = () => CHARTS.filter(c => c.tab === tab);
-let span = 86400, data = null, pointed = null, request = 0;
+const RANGES = [["1 hour", 3600], ["24 hours", 86400], ["7 days", 604800]];
+// the time range is remembered in the browser, so a reload keeps it; storage can be refused, which only loses that
+function savedSpan() {
+  try {
+    const s = Number(localStorage.getItem("span"));
+    if (RANGES.some(r => r[1] === s)) return s;
+  } catch (e) {}
+  return 86400;
+}
+let span = savedSpan(), data = null, pointed = null, request = 0;
 
 const when = t => new Date(t*1000).toLocaleString([], span > 86400 ? {weekday:"short", hour:"2-digit", minute:"2-digit"} : {hour:"2-digit", minute:"2-digit"});
 
@@ -156,10 +165,11 @@ async function load() {
   }
 }
 
-for (const [label, seconds] of [["1 hour", 3600], ["24 hours", 86400], ["7 days", 604800]]) {
+for (const [label, seconds] of RANGES) {
   const b = make("button", {"aria-pressed": seconds === span}, label);
   b.onclick = () => {
     span = seconds; pointed = null;
+    try { localStorage.setItem("span", seconds); } catch (e) {}
     for (const other of $("ranges").children) other.setAttribute("aria-pressed", other === b);
     load();
   };
