@@ -1,4 +1,4 @@
-# gpsstatus 1.0.3
+# gpsstatus 1.0.4
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
