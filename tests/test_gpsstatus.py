@@ -4,6 +4,8 @@ No receiver, chrony, systemd or root needed: every external command is faked.
 """
 import json
 import os
+import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -363,6 +365,100 @@ class Installer(unittest.TestCase):
         for name in os.listdir(ROOT):
             if name.endswith((".py", ".html", ".service")):
                 self.assertIn(name, script)
+
+
+def openssl(*args, cwd):
+    subprocess.run(("openssl",) + args, cwd=cwd, check=True, capture_output=True)
+
+
+def make_chain(folder, name):
+    """A root, an intermediate and a server certificate: NAME.pem holds the server's then the intermediate's."""
+    p = lambda f: os.path.join(folder, f)
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=root",
+            "-addext", "keyUsage=critical,keyCertSign",
+            "-keyout", name + "-root.key", "-out", name + "-root.pem", cwd=folder)
+    for cert, issuer, ext in (("int", "root", "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n"),
+                              ("leaf", "int", "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n")):
+        with open(p(name + "-" + cert + ".ext"), "w") as fh:
+            fh.write(ext)
+        openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + cert, "-keyout", name + "-" + cert + ".key",
+                "-out", name + "-" + cert + ".csr", cwd=folder)
+        openssl("x509", "-req", "-days", "2", "-in", name + "-" + cert + ".csr", "-CA", name + "-" + issuer + ".pem",
+                "-CAkey", name + "-" + issuer + ".key", "-CAcreateserial", "-extfile", name + "-" + cert + ".ext",
+                "-out", name + "-" + cert + ".pem", cwd=folder)
+    with open(p(name + ".pem"), "w") as out:
+        for cert in ("leaf", "int"):
+            with open(p(name + "-" + cert + ".pem")) as fh:
+                out.write(fh.read())
+    return p(name + ".pem"), p(name + "-leaf.key"), p(name + "-root.pem")
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl makes the test certificates")
+class Https(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.cert, cls.key, cls.root = make_chain(cls.dir.name, "one")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def serve(self, certificate):
+        server = gpsstatus.Server(("127.0.0.1", 0), gpsstatus.Handler)
+        server.certificate = certificate
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def get(self, url, root=None):
+        context = ssl.create_default_context(cafile=root) if root else None
+        with urllib.request.urlopen(url, context=context, timeout=5) as reply:
+            return reply.status
+
+    def test_chain_is_sent_so_the_root_is_all_a_client_needs(self):
+        port = self.serve(gpsstatus.Certificate(self.cert, self.key))
+        self.assertEqual(self.get("https://127.0.0.1:%d/" % port, self.root), 200)
+        with self.assertRaises(OSError):
+            self.get("http://127.0.0.1:%d/" % port)
+
+    def test_key_in_the_certificate_file(self):
+        both = os.path.join(self.dir.name, "both.pem")
+        with open(both, "w") as out:
+            for path in (self.cert, self.key):
+                with open(path) as fh:
+                    out.write(fh.read())
+        port = self.serve(gpsstatus.Certificate(both))
+        self.assertEqual(self.get("https://127.0.0.1:%d/" % port, self.root), 200)
+
+    def test_without_a_certificate_it_is_http(self):
+        port = self.serve(None)
+        self.assertEqual(self.get("http://127.0.0.1:%d/" % port), 200)
+
+    def test_a_renewed_certificate_is_picked_up_and_a_broken_one_is_not(self):
+        cert, key = os.path.join(self.dir.name, "live.pem"), os.path.join(self.dir.name, "live.key")
+        shutil.copy(self.cert, cert)
+        shutil.copy(self.key, key)
+        port = self.serve(gpsstatus.Certificate(cert, key))
+        url = "https://127.0.0.1:%d/" % port
+        with open(cert, "w") as fh:
+            fh.write("half written")
+        with mock.patch("builtins.print"):
+            self.assertEqual(self.get(url, self.root), 200)
+        new_cert, new_key, new_root = make_chain(self.dir.name, "two")
+        shutil.copy(new_cert, cert)
+        shutil.copy(new_key, key)
+        with mock.patch("builtins.print"):
+            self.assertEqual(self.get(url, new_root), 200)
+
+    def test_encrypted_or_missing_key_is_refused(self):
+        locked = os.path.join(self.dir.name, "locked.key")
+        openssl("pkey", "-in", self.key, "-aes256", "-passout", "pass:secret", "-out", locked, cwd=self.dir.name)
+        with self.assertRaisesRegex(ValueError, "passphrase"):
+            gpsstatus.Certificate(self.cert, locked)
+        with self.assertRaises(OSError):
+            gpsstatus.Certificate(self.cert, locked + ".missing")
 
 
 if __name__ == "__main__":
