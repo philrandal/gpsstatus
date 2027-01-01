@@ -47,4 +47,9 @@ systemctl enable gpsstatus.service
 systemctl restart gpsstatus.service
 scheme=http
 if grep -Eqs '^GPSSTATUS_CERT=.' /etc/default/gpsstatus; then scheme=https; fi
-echo "Now open $scheme://$(hostname):8080/"
+port=$(sed -n 's/^GPSSTATUS_PORT=//p' /etc/default/gpsstatus 2>/dev/null | tail -n 1)
+port=${port:-8080}
+case "$scheme:$port" in
+  http:80|https:443) port= ;;
+esac
+echo "Now open $scheme://$(hostname)${port:+:$port}/"

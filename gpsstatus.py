@@ -11,6 +11,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -21,12 +22,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # with a certificate (a PEM file, with any intermediates after it) the page is served over HTTPS, otherwise over HTTP.
 # The key may be in the same file, or in its own.
 CERT = os.environ.get("GPSSTATUS_CERT", "")
 KEY = os.environ.get("GPSSTATUS_KEY", "")
+# with HTTPS, plain HTTP requests to this port are sent on to it; empty turns that off
+REDIRECT_PORT = os.environ.get("GPSSTATUS_REDIRECT_PORT", "80")
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
     "GPSSTATUS_ALLOW", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8").split(",")]
@@ -424,6 +427,38 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Redirect(BaseHTTPRequestHandler):
+    """Sends a plain HTTP request on to the HTTPS page, by the name or address the browser used."""
+    timeout = 10
+    https_port = 443
+
+    def do_GET(self):
+        name = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]*)?", self.headers.get("Host", ""))
+        host = name.group(1) if name else self.connection.getsockname()[0]
+        port = "" if self.https_port == 443 else ":%d" % self.https_port
+        path = self.path if self.path.startswith("/") else "/"
+        # temporary (307), so browsers do not go on doing it if the certificate is later removed
+        self.send_response(307)
+        self.send_header("Location", "https://%s%s%s" % (host, port, path))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_HEAD = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+def redirect_server(address, https_port):
+    """The server that redirects to HTTPS, or None if its port cannot be used: the page is more important."""
+    handler = type("Redirect", (Redirect,), {"https_port": https_port})
+    try:
+        return Server(address, handler)
+    except (OSError, OverflowError) as e:
+        print("no redirect from port %d: %s" % (address[1], e), flush=True)
+        return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--set-password"]:
         set_password()
@@ -441,4 +476,9 @@ if __name__ == "__main__":
     server = Server(LISTEN, Handler)
     server.certificate = certificate
     print("serving %s on port %d" % ("HTTPS" if certificate else "HTTP", LISTEN[1]), flush=True)
+    if certificate and REDIRECT_PORT and int(REDIRECT_PORT) != LISTEN[1]:
+        redirect = redirect_server((LISTEN[0], int(REDIRECT_PORT)), LISTEN[1])
+        if redirect:
+            threading.Thread(target=redirect.serve_forever, daemon=True).start()
+            print("redirecting HTTP on port %s to HTTPS" % REDIRECT_PORT, flush=True)
     server.serve_forever()

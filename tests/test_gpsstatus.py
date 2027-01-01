@@ -2,6 +2,7 @@
 
 No receiver, chrony, systemd or root needed: every external command is faked.
 """
+import http.client
 import json
 import os
 import shutil
@@ -431,6 +432,28 @@ class Https(unittest.TestCase):
                     out.write(fh.read())
         port = self.serve(gpsstatus.Certificate(both))
         self.assertEqual(self.get("https://127.0.0.1:%d/" % port, self.root), 200)
+
+    def redirected(self, https_port, host, path="/graphs?span=3600"):
+        server = gpsstatus.redirect_server(("127.0.0.1", 0), https_port)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", path, headers={"Host": host})
+        reply = connection.getresponse()
+        self.assertEqual(reply.status, 307)
+        return reply.getheader("Location")
+
+    def test_http_is_redirected_by_the_name_used(self):
+        self.assertEqual(self.redirected(443, "ntp2.example.org"), "https://ntp2.example.org/graphs?span=3600")
+        self.assertEqual(self.redirected(8080, "192.168.1.10:80", "/"), "https://192.168.1.10:8080/")
+        self.assertEqual(self.redirected(443, "evil.example/@x", "/"), "https://127.0.0.1/")
+
+    def test_a_port_in_use_only_loses_the_redirect(self):
+        port = self.serve(None)
+        with mock.patch("builtins.print"):
+            self.assertIsNone(gpsstatus.redirect_server(("127.0.0.1", port), 443))
 
     def test_without_a_certificate_it_is_http(self):
         port = self.serve(None)

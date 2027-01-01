@@ -1,3 +1,7 @@
+2027-01-01 - Phil Randal and Claude - Release 1.1.1
+    GPSSTATUS_PORT can be a port below 1024, such as 80 for HTTP or 443 for HTTPS.
+    With HTTPS, HTTP requests to port 80 are redirected to it.
+
 2026-12-31 - Phil Randal and Claude - Release 1.1.0
     The page is served over HTTPS when GPSSTATUS_CERT names a certificate, and over HTTP
         otherwise; the certificate is read again when its files change.

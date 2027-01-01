@@ -1,4 +1,4 @@
-# gpsstatus 1.1.0
+# gpsstatus 1.1.1
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
@@ -63,6 +63,16 @@ The installer asks for a password for the buttons. Then open
 Only a salted scrypt hash of the password is stored. To change the password, delete `/etc/gpsstatus.password` and run the installer
 again. To update, run the installer again from the new files.
 
+## Port
+
+The page is on port 8080. To use another, such as 80 for HTTP or 443 for HTTPS, set it in `/etc/default/gpsstatus`:
+
+    GPSSTATUS_PORT=443
+
+Then run the installer (again), or if it has already been run since version 1.1.1,
+`sudo systemctl restart gpsstatus`. With 80 for HTTP or 443 for HTTPS the port can be left out of the address. Nothing
+else may be using the port.
+
 ## HTTPS
 
 With no certificate set, the page is plain HTTP. To serve it over HTTPS, put your certificate and key where the
@@ -79,6 +89,10 @@ and name them in `/etc/default/gpsstatus`:
 
 Then `sudo systemctl restart gpsstatus`, or run the installer (again), and open `https://<server>:8080/`. The port then
 answers HTTPS only.
+
+With a certificate, `http://<server>/` (port 80) redirects to the HTTPS page. If something else is using port 80, the
+redirect is left off and the page is served as usual. To redirect from another port, set `GPSSTATUS_REDIRECT_PORT`;
+set it to nothing to turn the redirect off.
 
 * `GPSSTATUS_CERT` is a PEM file: the server's certificate first, then any intermediates. If the key is in the same file,
   leave `GPSSTATUS_KEY` out. The key must not have a passphrase.
@@ -111,7 +125,7 @@ The thresholds are constants at the top of `gpsstatus.py`.
   the list, set `GPSSTATUS_ALLOW` (comma-separated networks) in `/etc/default/gpsstatus`.
 * Anyone who can reach the page can read it. Without a certificate it is plain
   HTTP and the button password is sent unencrypted. Use it on a trusted LAN only,
-  and do not expose port 8080 to the internet.
+  and do not expose its port to the internet.
 * The page runs as the `gpsstatus` system user. `sudo` lets that user run only
   `systemctl start|stop|restart` for `gpsfeed.service` and `chrony.service`,
   `chronyc -n -c clients` and `chronyc -c serverstats`.
