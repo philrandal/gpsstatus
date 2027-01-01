@@ -360,6 +360,10 @@ class Installer(unittest.TestCase):
                           "/etc/sudoers.d/gpsstatus", "/etc/gpsstatus.password", "/var/lib/gpsstatus"):
             self.assertIn(installed, script)
 
+    def test_certificate_scripts_parse(self):
+        for name in ("le-cert.sh", "le-cockpit.sh"):
+            subprocess.run(["sh", "-n", os.path.join(ROOT, name)], check=True)
+
     def test_installs_every_program_file(self):
         with open(os.path.join(ROOT, "install.sh")) as fh:
             script = fh.read()
