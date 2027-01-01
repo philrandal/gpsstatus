@@ -1,3 +1,7 @@
+2027-01-01 - Phil Randal and Claude - Release 1.1.2
+    le-cert.sh gets a Let's Encrypt certificate through DNS at cPanel, Cloudflare or DuckDNS,
+        and le-cockpit.sh gives Cockpit the same one.
+
 2027-01-01 - Phil Randal and Claude - Release 1.1.1
     GPSSTATUS_PORT can be a port below 1024, such as 80 for HTTP or 443 for HTTPS.
     With HTTPS, HTTP requests to port 80 are redirected to it.

@@ -1,4 +1,4 @@
-# gpsstatus 1.1.1
+# gpsstatus 1.1.2
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
@@ -101,6 +101,90 @@ set it to nothing to turn the redirect off.
 * Renewing is up to whatever issued the certificate. New files are picked up without a restart.
 * If the files cannot be used when the service starts, it stops with the reason in `journalctl -u gpsstatus`; it does not
   fall back to HTTP.
+
+### Let's Encrypt
+
+`le-cert.sh` gets a certificate for a Pi that cannot be reached from the internet, by proving the name through DNS, so no
+port has to be opened. The name must point at the Pi's LAN address, and the DNS for it must be with one of:
+
+| Provider   | Name                                      | What the script asks for                                   |
+|------------|-------------------------------------------|------------------------------------------------------------|
+| cPanel     | in a domain whose DNS is managed in cPanel | user name, server name and an API token                    |
+| Cloudflare | in a domain on Cloudflare                  | an API token with Zone:Read and DNS:Edit for that domain |
+| DuckDNS    | a free `something.duckdns.org` name        | the token shown on the DuckDNS page                        |
+
+For Cloudflare, make the DNS record "DNS only", not proxied. Some routers refuse to resolve a public name to a LAN
+address (DNS rebinding protection); if the name does not resolve at home, allow it in the router.
+
+With gpsstatus installed:
+
+    sudo sh le-cert.sh
+
+It installs [acme.sh](https://github.com/acmesh-official/acme.sh) for root, which renews the certificate from cron. acme.sh
+keeps the token in `/root/.acme.sh/account.conf`; if you replace the token, change it there. Treat it like a password, and
+revoke it if the Pi is lost (a cPanel token can do whatever your account can).
+
+#### Without cPanel, Cloudflare or DuckDNS
+
+Run acme.sh yourself. These commands are for a root shell (`sudo su -`), with gpsstatus installed and `git` and `cron`
+present. Replace `NAME` with the Pi's full name.
+
+1. Install acme.sh:
+
+        git clone --depth 1 https://github.com/acmesh-official/acme.sh
+        cd acme.sh
+        ./acme.sh --install
+        cd /root/.acme.sh
+
+2. Get the certificate, by **one** of these methods.
+
+   **Another DNS provider that acme.sh supports.** Find it in the
+   [dnsapi list](https://github.com/acmesh-official/acme.sh/wiki/dnsapi), `export` the settings it names, and use its
+   plugin name in place of `dns_xxx`. Renewal is automatic.
+
+        ./acme.sh --issue --server letsencrypt --keylength ec-384 -d NAME --dns dns_xxx
+
+   **DNS alias**, if your provider has no API but you have a second domain with one of the providers above. In your own
+   DNS, add a CNAME from `_acme-challenge.NAME` to `_acme-challenge.OTHERDOMAIN`, then give acme.sh the settings for the
+   second domain's provider. Renewal is automatic.
+
+        ./acme.sh --issue --server letsencrypt --keylength ec-384 -d NAME --dns dns_xxx --challenge-alias OTHERDOMAIN
+
+   **HTTP on port 80**, only if the name resolves to your public address and your router forwards port 80 to the Pi. This
+   exposes port 80 to the internet. It needs `socat` (`apt install socat`). Renewal is automatic, but port 80 must be
+   free, so add `GPSSTATUS_REDIRECT_PORT=` to `/etc/default/gpsstatus` to turn off the redirect, and restart gpsstatus.
+   The name must also work from your LAN, which needs a router that supports this (NAT loopback) or a local DNS entry.
+
+        ./acme.sh --issue --server letsencrypt --keylength ec-384 -d NAME --standalone
+
+   **DNS by hand**, with any DNS host. It does **not** renew itself. The first command shows a TXT record to add to your
+   DNS; when it has appeared there, run the second.
+
+        ./acme.sh --issue --server letsencrypt --keylength ec-384 -d NAME --dns --yes-I-know-dns-manual-mode-enough-go-ahead-please
+        ./acme.sh --renew -d NAME --ecc --yes-I-know-dns-manual-mode-enough-go-ahead-please
+
+   To renew, well before the certificate expires, run both again with `--force` added to the first, and update the TXT
+   record.
+
+3. Give the certificate to gpsstatus (once; acme.sh repeats the copy at each renewal):
+
+        mkdir -p /etc/gpsstatus
+        touch /etc/gpsstatus/privkey.pem
+        chgrp gpsstatus /etc/gpsstatus/privkey.pem
+        chmod 640 /etc/gpsstatus/privkey.pem
+        ./acme.sh --install-cert -d NAME --ecc --fullchain-file /etc/gpsstatus/fullchain.pem --key-file /etc/gpsstatus/privkey.pem
+        echo GPSSTATUS_CERT=/etc/gpsstatus/fullchain.pem >> /etc/default/gpsstatus
+        echo GPSSTATUS_KEY=/etc/gpsstatus/privkey.pem >> /etc/default/gpsstatus
+        systemctl restart gpsstatus
+
+`le-cockpit.sh` works with a certificate got any of these ways.
+
+To give Cockpit the same certificate, now and at each renewal, then run:
+
+    sudo sh le-cockpit.sh
+
+Open both pages by the full name, as the certificate covers nothing else. `uninstall.sh` leaves acme.sh, the certificate
+and Cockpit's copy in place.
 
 ## Tests
 

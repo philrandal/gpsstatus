@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # with a certificate (a PEM file, with any intermediates after it) the page is served over HTTPS, otherwise over HTTP.
 # The key may be in the same file, or in its own.
