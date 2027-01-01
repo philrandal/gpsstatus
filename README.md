@@ -99,6 +99,8 @@ set it to nothing to turn the redirect off.
 * The certificate has to cover the name or address you type in the browser, and your devices have to trust whoever
   signed it.
 * Renewing is up to whatever issued the certificate. New files are picked up without a restart.
+* The page warns when less than a quarter of the certificate's lifetime is left, which normally means that renewal has
+  failed, and reports it as not healthy once it has expired. This uses the `openssl` command.
 * If the files cannot be used when the service starts, it stops with the reason in `journalctl -u gpsstatus`; it does not
   fall back to HTTP.
 

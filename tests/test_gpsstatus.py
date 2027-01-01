@@ -106,6 +106,23 @@ class Verdict(Base):
             self.assertIn(text, data["problems"])
         return data
 
+    def test_certificate_expiry(self):
+        day, now = 86400, time.time()
+        for left, level, text in ((60, "ok", None), (23, "ok", None), (22, "warn", "expires on"),
+                                  (-1, "bad", "expired on")):
+            dates = (now - (90 - left) * day, now + left * day)
+            with mock.patch.object(gpsstatus, "CERT", "c.pem"), \
+                    mock.patch.object(gpsstatus, "certificate_dates", return_value=dates):
+                data = gpsstatus.collect()
+            self.assertEqual(data["level"], level, (left, data["problems"]))
+            if text:
+                self.assertIn(text, data["problems"][0])
+
+    def test_unreadable_certificate_is_reported(self):
+        with mock.patch.object(gpsstatus, "CERT", "missing.pem"), \
+                mock.patch.object(gpsstatus, "certificate_dates", side_effect=OSError("no such file")):
+            self.check("warn", "certificate: no such file")
+
     def test_healthy(self):
         data = self.check("ok")
         self.assertEqual(data["problems"], [])
@@ -458,6 +475,10 @@ class Https(unittest.TestCase):
         port = self.serve(None)
         with mock.patch("builtins.print"):
             self.assertIsNone(gpsstatus.redirect_server(("127.0.0.1", port), 443))
+
+    def test_dates_are_read_from_the_certificate(self):
+        start, end = gpsstatus.certificate_dates(self.cert)
+        self.assertAlmostEqual(end - start, 2 * 86400, delta=5)
 
     def test_without_a_certificate_it_is_http(self):
         port = self.serve(None)
