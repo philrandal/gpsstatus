@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -20,8 +21,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.0.4"
+VERSION = "1.1.0"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
+# with a certificate (a PEM file, with any intermediates after it) the page is served over HTTPS, otherwise over HTTP.
+# The key may be in the same file, or in its own.
+CERT = os.environ.get("GPSSTATUS_CERT", "")
+KEY = os.environ.get("GPSSTATUS_KEY", "")
 # only these client addresses are served: the RFC 1918 private ranges, and the Pi itself
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
     "GPSSTATUS_ALLOW", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8").split(",")]
@@ -291,9 +296,71 @@ def allowed(address):
     return any(ipaddress.ip_address(address) in net for net in ALLOW)
 
 
+def no_passphrase():
+    raise ValueError("the key is encrypted, and a service cannot ask for its passphrase")
+
+
+class Certificate:
+    """The TLS context for a certificate and key, read again when either file changes, so a renewal needs no restart."""
+
+    def __init__(self, cert, key=""):
+        self.cert, self.key = cert, key or cert
+        self.lock = threading.Lock()
+        self.stamp = self.files()
+        self.current = self.load()      # at startup a bad file is an error: never fall back to plain HTTP
+
+    def files(self):
+        stamp = []
+        for path in (self.cert, self.key):
+            try:
+                st = os.stat(path)
+                stamp.append((st.st_mtime_ns, st.st_ino, st.st_size))
+            except OSError:
+                stamp.append(None)
+        return stamp
+
+    def load(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(self.cert, self.key, password=no_passphrase)
+        return context
+
+    def context(self):
+        with self.lock:
+            stamp = self.files()
+            if stamp != self.stamp:
+                self.stamp = stamp
+                try:
+                    self.current = self.load()
+                    print("certificate reloaded", flush=True)
+                except (OSError, ValueError) as e:     # half written, perhaps: keep the old one until it changes again
+                    print("certificate not reloaded, keeping the old one: %s" % e, flush=True)
+            return self.current
+
+
 class Server(ThreadingHTTPServer):
+    certificate = None                  # a Certificate for HTTPS
+
     def verify_request(self, request, client_address):
         return allowed(client_address[0])     # anyone else is disconnected unanswered
+
+    def finish_request(self, request, client_address):
+        if self.certificate is None:
+            return super().finish_request(request, client_address)
+        # the handshake is done here, in the connection's own thread, so a slow client holds up nobody else
+        request.settimeout(Handler.timeout)
+        try:
+            tls = self.certificate.context().wrap_socket(request, server_side=True)
+        except OSError:                 # not TLS, or the browser does not trust the certificate
+            return
+        try:
+            super().finish_request(tls, client_address)
+        finally:
+            try:
+                tls.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            tls.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -361,6 +428,17 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--set-password"]:
         set_password()
         sys.exit()
+    certificate = None
+    if KEY and not CERT:
+        sys.exit("GPSSTATUS_KEY is set but GPSSTATUS_CERT is not")
+    if CERT:
+        try:
+            certificate = Certificate(CERT, KEY)
+        except (OSError, ValueError) as e:
+            sys.exit("cannot use the certificate %s%s: %s" % (CERT, " with the key " + KEY if KEY else "", e))
     history.load()
     threading.Thread(target=collector, daemon=True).start()
-    Server(LISTEN, Handler).serve_forever()
+    server = Server(LISTEN, Handler)
+    server.certificate = certificate
+    print("serving %s on port %d" % ("HTTPS" if certificate else "HTTP", LISTEN[1]), flush=True)
+    server.serve_forever()

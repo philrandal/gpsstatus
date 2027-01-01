@@ -1,4 +1,4 @@
-# gpsstatus 1.0.4
+# gpsstatus 1.1.0
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
@@ -58,10 +58,35 @@ no password field or buttons.
     sudo sh install.sh
 
 The installer asks for a password for the buttons. Then open
-`http://<server>:8080/`.
+`http://<server>:8080/`, or `https://` if you have set up a certificate (below).
 
 Only a salted scrypt hash of the password is stored. To change the password, delete `/etc/gpsstatus.password` and run the installer
 again. To update, run the installer again from the new files.
+
+## HTTPS
+
+With no certificate set, the page is plain HTTP. To serve it over HTTPS, put your certificate and key where the
+`gpsstatus` user can read them (not under `/home`, which the service cannot see):
+
+    sudo install -d /etc/gpsstatus
+    sudo install -m 644 fullchain.pem /etc/gpsstatus/
+    sudo install -m 640 -g gpsstatus privkey.pem /etc/gpsstatus/
+
+and name them in `/etc/default/gpsstatus`:
+
+    GPSSTATUS_CERT=/etc/gpsstatus/fullchain.pem
+    GPSSTATUS_KEY=/etc/gpsstatus/privkey.pem
+
+Then `sudo systemctl restart gpsstatus`, or run the installer (again), and open `https://<server>:8080/`. The port then
+answers HTTPS only.
+
+* `GPSSTATUS_CERT` is a PEM file: the server's certificate first, then any intermediates. If the key is in the same file,
+  leave `GPSSTATUS_KEY` out. The key must not have a passphrase.
+* The certificate has to cover the name or address you type in the browser, and your devices have to trust whoever
+  signed it.
+* Renewing is up to whatever issued the certificate. New files are picked up without a restart.
+* If the files cannot be used when the service starts, it stops with the reason in `journalctl -u gpsstatus`; it does not
+  fall back to HTTP.
 
 ## Tests
 
@@ -83,10 +108,10 @@ The thresholds are constants at the top of `gpsstatus.py`.
 
 * Only clients on the RFC 1918 private ranges (10.0.0.0/8, 172.16.0.0/12,
   192.168.0.0/16) and the Pi itself are served; others are disconnected. To change
-  the list, set `GPSSTATUS_ALLOW` (comma-separated networks) in the service file.
-* The page is plain HTTP and anyone who can reach it can read it. The button
-  password is sent unencrypted. Use it on a trusted LAN only, and do not expose
-  port 8080 to the internet.
+  the list, set `GPSSTATUS_ALLOW` (comma-separated networks) in `/etc/default/gpsstatus`.
+* Anyone who can reach the page can read it. Without a certificate it is plain
+  HTTP and the button password is sent unencrypted. Use it on a trusted LAN only,
+  and do not expose port 8080 to the internet.
 * The page runs as the `gpsstatus` system user. `sudo` lets that user run only
   `systemctl start|stop|restart` for `gpsfeed.service` and `chrony.service`,
   `chronyc -n -c clients` and `chronyc -c serverstats`.

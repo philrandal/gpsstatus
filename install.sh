@@ -45,4 +45,6 @@ fi
 systemctl daemon-reload
 systemctl enable gpsstatus.service
 systemctl restart gpsstatus.service
-echo "Now open http://$(hostname):8080/"
+scheme=http
+if grep -Eqs '^GPSSTATUS_CERT=.' /etc/default/gpsstatus; then scheme=https; fi
+echo "Now open $scheme://$(hostname):8080/"
