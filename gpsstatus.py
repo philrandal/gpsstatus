@@ -151,6 +151,13 @@ def client_summary():
     return client_cache[1]
 
 
+def certificate_dates(path):
+    """When the first certificate in the file starts and expires, as times in seconds."""
+    out = run("openssl", "x509", "-in", path, "-noout", "-startdate", "-enddate")
+    dates = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    return ssl.cert_time_to_seconds(dates["notBefore"]), ssl.cert_time_to_seconds(dates["notAfter"])
+
+
 def collect():
     data, bad, warn = {"version": VERSION, "host": socket.gethostname()}, [], []
 
@@ -218,6 +225,19 @@ def collect():
             bad.append("antenna: " + h["antenna"]["status"])
         if h["jamming"]["state"] in ("warning", "critical"):
             warn.append("jamming: " + h["jamming"]["state"])
+
+    if CERT:
+        try:
+            start, end = certificate_dates(CERT)
+            left = end - time.time()
+            when = time.strftime("%d %b %Y", time.localtime(end))
+            # renewal is normally due with a third of the lifetime left, so a quarter means it has not happened
+            if left <= 0:
+                bad.append("the certificate expired on " + when)
+            elif left < (end - start) / 4:
+                warn.append("the certificate expires on " + when + ": has renewal failed?")
+        except Exception as e:
+            warn.append("certificate: %s" % e)
 
     # the position is not needed to judge health, so do not publish it
     if f:
