@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import history
 
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 LISTEN = ("0.0.0.0", int(os.environ.get("GPSSTATUS_PORT", "8080")))
 # with a certificate (a PEM file, with any intermediates after it) the page is served over HTTPS, otherwise over HTTP.
 # The key may be in the same file, or in its own.
@@ -34,6 +34,7 @@ REDIRECT_PORT = os.environ.get("GPSSTATUS_REDIRECT_PORT", "80")
 ALLOW = [ipaddress.ip_network(n.strip()) for n in os.environ.get(
     "GPSSTATUS_ALLOW", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8").split(",")]
 INTERVAL = 10
+STALE = 30                  # seconds: a reading older than this is not to be trusted (as on the page)
 QUERY_PORT = os.environ.get("GPSSTATUS_QUERY_PORT", "/run/gpsfeed.tty")
 GPSCTL = os.environ.get("GPSSTATUS_GPSCTL", "/usr/local/bin/gpsctl")
 MAX_OFFSET = 10e-6          # seconds: warn above this
@@ -256,6 +257,7 @@ def collector():
         result = collect()
         latest, latest_at = result, time.monotonic()
         try:
+            history.record_event(result)
             history.record(result)
         except Exception as e:      # a full disk must not stop the status page
             print("history: %s" % e, flush=True)
@@ -430,8 +432,28 @@ class Handler(BaseHTTPRequestHandler):
             span = {"span=3600": 3600, "span=604800": 604800}.get(self.path.partition("?")[2], 86400)
             self.reply("application/json", json.dumps(history.series(span)).encode())
         elif path == "/status.json":
-            body = dict(latest, age_s=round(time.monotonic() - latest_at))
+            body = dict(latest, age_s=round(time.monotonic() - latest_at), events=history.recent_events())
             self.reply("application/json", json.dumps(body).encode())
+        elif path == "/health":
+            self.health()
+        else:
+            self.send_error(404)
+
+    def health(self):
+        """For monitors: 200 when healthy or amber, 503 when red or when there is no current reading."""
+        data, age = latest, time.monotonic() - latest_at
+        if "version" not in data:                  # nothing collected yet
+            level, problems = "bad", data["problems"]
+        elif age > STALE:
+            level, problems = "bad", ["data is stale"]
+        else:
+            level, problems = data["level"], data["problems"]
+        text = "".join(line + "\n" for line in [level] + problems)
+        self.reply("text/plain; charset=utf-8", text.encode(), 503 if level == "bad" else 200)
+
+    def do_HEAD(self):
+        if self.path.split("?")[0] == "/health":
+            self.health()
         else:
             self.send_error(404)
 
@@ -441,7 +463,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def log_message(self, *args):
         pass
@@ -492,6 +515,7 @@ if __name__ == "__main__":
         except (OSError, ValueError) as e:
             sys.exit("cannot use the certificate %s%s: %s" % (CERT, " with the key " + KEY if KEY else "", e))
     history.load()
+    history.load_events()
     threading.Thread(target=collector, daemon=True).start()
     server = Server(LISTEN, Handler)
     server.certificate = certificate

@@ -1,3 +1,7 @@
+2027-01-01 - Phil Randal and Claude - Release 1.2.0
+    The page lists recent changes of verdict.
+    /health reports the verdict to monitors.
+
 2027-01-01 - Phil Randal and Claude - Release 1.1.2
     le-cert.sh gets a Let's Encrypt certificate through DNS at cPanel, Cloudflare or DuckDNS,
         and le-cockpit.sh gives Cockpit the same one.

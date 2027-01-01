@@ -1,6 +1,8 @@
-"""One reading a minute, kept for seven days, for the graphs page."""
+"""One reading a minute, kept for seven days, for the graphs page, and a log of changes of verdict."""
 import collections
+import json
 import os
+import re
 import threading
 import time
 
@@ -10,10 +12,13 @@ KEEP = 7 * 86400
 EVERY = 60
 BUCKETS = 300          # most points sent to the browser for one graph
 PATH = os.path.join(os.environ.get("STATE_DIRECTORY", "/var/lib/gpsstatus"), "history.csv")
+EVENTS = os.path.join(os.path.dirname(PATH), "events.jsonl")
+MAX_EVENTS = 500
 TEMP = "/sys/class/thermal/thermal_zone0/temp"
 
 rows = collections.deque()
 lock = threading.Lock()
+events = collections.deque(maxlen=MAX_EVENTS)
 peak = None            # largest offset seen since the last row, so spikes are not lost
 worst = None           # highest stratum seen since the last row, for the same reason
 UNSYNCHRONISED = 16    # NTP's stratum for "no time source"
@@ -38,6 +43,45 @@ def load():
                     rows.append(row)
     except OSError:
         pass
+
+
+def load_events():
+    try:
+        with open(EVENTS) as fh:
+            for text in fh:
+                try:
+                    e = json.loads(text)
+                    events.append({"time": float(e["time"]), "level": str(e["level"]),
+                                   "problems": [str(p) for p in e["problems"]]})
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+
+
+def same(a, b):
+    """Whether two verdicts differ only in their figures, as "only 3 satellites" and "only 2" do."""
+    key = lambda e: (e["level"], [re.sub(r"[0-9]+", "#", p) for p in e["problems"]])
+    return key(a) == key(b)
+
+
+def record_event(data):
+    """Called after every collection; logs the verdict when it changes."""
+    event = {"time": round(time.time()), "level": data["level"], "problems": list(data["problems"])}
+    with lock:
+        if events and same(events[-1], event):
+            return
+        events.append(event)
+        # changes are rare, so the whole file is rewritten; it is never left half written
+        with open(EVENTS + ".tmp", "w") as fh:
+            fh.writelines(json.dumps(e) + "\n" for e in events)
+        os.replace(EVENTS + ".tmp", EVENTS)
+
+
+def recent_events(count=20):
+    """The latest changes of verdict, newest first."""
+    with lock:
+        return list(events)[-count:][::-1]
 
 
 def cpu_temperature():
