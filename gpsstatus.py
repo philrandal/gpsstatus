@@ -249,7 +249,7 @@ def collect():
         try:
             start, end = certificate_dates(CERT)
             left = end - time.time()
-            when = time.strftime("%d %b %Y", time.localtime(end))
+            when = time.strftime("%Y-%m-%d", time.localtime(end))
             # renewal is normally due with a third of the lifetime left, so a quarter means it has not happened
             if left <= 0:
                 bad.append("the certificate expired on " + when)
