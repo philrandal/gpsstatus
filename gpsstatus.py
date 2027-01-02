@@ -177,6 +177,7 @@ def collect():
     data["clients"] = client_summary()
     data["cockpit"] = cockpit_enabled()
     data["controls"] = os.path.exists(PASSWORD_FILE)   # no password, no buttons
+    before = len(warn)
     get("fix", "GPS fix", gpsctl, "fix")
     get("satellites", "Satellites", gpsctl, "satellites")
     get("hardware", "Antenna", gpsctl, "hardware")
@@ -185,7 +186,12 @@ def collect():
     answering = any(k in data for k in ("fix", "satellites", "hardware"))
     data["gpsfeed"] = "answering" if answering else "not answering"
     if not answering:
-        bad.append("gpsfeed is not answering")
+        # one fault, so one line: the stopped service if that is the cause (listed below), otherwise why
+        # the first query failed. The other failures and the silent refclocks only follow from it.
+        reason = warn[before].partition(": ")[2]
+        del warn[before:]
+        if not any(u["name"] == "gpsfeed" and u["active"] != "active" for u in data.get("units", [])):
+            bad.append("gpsfeed is not answering: " + reason)
     # flag the two local reference clocks: the page shows a flagged line in red
     for s in data.get("sources", []):
         if s["name"] not in ("GPS", "PPS"):
@@ -193,6 +199,8 @@ def collect():
         last = int(s["last_rx"]) if s["last_rx"].isdigit() else None
         silent = s["reach"] == 0 or last is None or last > MAX_SILENCE
         s["alert"] = silent or (s["name"] == "PPS" and s["state"] != "*")
+        if not answering:
+            continue                # still shown in red in the list of sources
         if silent:
             bad.append("%s is not responding" % s["name"])
         elif s["alert"]:

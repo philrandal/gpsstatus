@@ -12,8 +12,8 @@ restarted from the page.
 
 ## Recent changes
 
-The status page lists the last 20 changes of verdict, with the time and the reasons, so you can see what happened while
-you were not looking. A change only in a figure, such as 3 satellites becoming 2, is not listed again. The last 500 are
+The status page lists the last 20 changes of colour, with the time of each and the reasons seen while it lasted, so you
+can see what happened while you were not looking. The last 500 are
 kept in `/var/lib/gpsstatus/events.jsonl`. Nothing is recorded while gpsstatus is not running.
 
 ## Monitoring

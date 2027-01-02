@@ -156,8 +156,20 @@ class Verdict(Base):
 
     def test_missing_query_port(self):
         os.remove(gpsstatus.QUERY_PORT)
-        self.check("bad", "gpsfeed is not answering")
+        self.check("bad", "gpsfeed is not answering: no query port at " + gpsstatus.QUERY_PORT)
         self.assertFalse([c for c in self.fake.commands if "-Q" in c])
+
+    def test_gpsfeed_stopped_gives_one_reason(self):
+        os.remove(gpsstatus.QUERY_PORT)
+        data = self.check("bad", active={"gpsfeed": "inactive", "chrony": "active"},
+                          gps=("?", "0", "900"), pps=("?", "0", "900"))
+        self.assertEqual(data["problems"], ["gpsfeed service is inactive"])
+        self.assertTrue(all(s["alert"] for s in data["sources"]))
+
+    def test_gpsfeed_running_but_silent_gives_one_reason(self):
+        os.remove(gpsstatus.QUERY_PORT)
+        data = self.check("bad", gps=("?", "0", "900"), pps=("?", "0", "900"))
+        self.assertEqual(data["problems"], ["gpsfeed is not answering: no query port at " + gpsstatus.QUERY_PORT])
 
     def test_stopped_service(self):
         self.check("bad", "chrony service is inactive", active={"gpsfeed": "active", "chrony": "inactive"})
@@ -405,7 +417,9 @@ class Events(Base):
         self.log("warn", "only 2 satellites used")        # only the figure differs
         self.log("warn", "PPS is not selected")
         self.log("ok")
-        self.assertEqual(self.levels(), ["ok", "warn", "warn", "ok"])
+        self.assertEqual(self.levels(), ["ok", "warn", "ok"])
+        self.assertEqual(history.recent_events()[1]["problems"],
+                         ["only 3 satellites used", "PPS is not selected"])
 
     def test_survives_a_restart_and_skips_bad_lines(self):
         self.log("bad", "no GPS fix")

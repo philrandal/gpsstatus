@@ -59,19 +59,23 @@ def load_events():
         pass
 
 
-def same(a, b):
-    """Whether two verdicts differ only in their figures, as "only 3 satellites" and "only 2" do."""
-    key = lambda e: (e["level"], [re.sub(r"[0-9]+", "#", p) for p in e["problems"]])
-    return key(a) == key(b)
+def shape(problem):
+    """A problem without its figures, so "only 3 satellites" and "only 2" are the same one."""
+    return re.sub(r"[0-9]+", "#", problem)
 
 
 def record_event(data):
-    """Called after every collection; logs the verdict when it changes."""
-    event = {"time": round(time.time()), "level": data["level"], "problems": list(data["problems"])}
+    """Called after every collection. There is one entry for each change of colour, dated when it
+    changed, which gathers every reason seen while the colour lasted."""
     with lock:
-        if events and same(events[-1], event):
-            return
-        events.append(event)
+        if events and events[-1]["level"] == data["level"]:
+            seen = {shape(p) for p in events[-1]["problems"]}
+            new = [p for p in data["problems"] if shape(p) not in seen]
+            if not new:
+                return
+            events[-1]["problems"] += new
+        else:
+            events.append({"time": round(time.time()), "level": data["level"], "problems": list(data["problems"])})
         # changes are rare, so the whole file is rewritten; it is never left half written
         with open(EVENTS + ".tmp", "w") as fh:
             fh.writelines(json.dumps(e) + "\n" for e in events)
