@@ -40,8 +40,8 @@ a{color:#2f81f7}
 #sky .silent{fill:var(--dim);opacity:.6}
 .sat{display:grid;grid-template-columns:6.5rem 1fr 2rem;gap:8px;align-items:center;font-size:.85rem}
 .bar{height:8px;border-radius:4px;background:#2f81f7}.unused{background:var(--dim);opacity:.45}
-#events{font-size:.85rem}#events td{text-align:left;vertical-align:top;padding-right:8px}
-#events td:first-child{white-space:nowrap}
+#events{font-size:.85rem}#events div{padding:4px 0 4px 1.5rem;text-indent:-1.5rem;border-top:1px solid var(--line)}
+#events div:first-child{border-top:0}#events .dot{margin:0 6px 0 8px;text-indent:0}
 .dot{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;margin-right:6px}
 .note{color:var(--dim);font-size:.8rem}
 </style>
@@ -57,7 +57,7 @@ a{color:#2f81f7}
 <div class="card"><h2>Clock</h2><table id="clock"></table></div>
 <div class="card"><h2>Receiver</h2><table id="rx"></table></div>
 <div class="card"><h2>chrony sources</h2><table id="sources"></table></div>
-<div class="card"><h2>Recent changes</h2><table id="events"></table></div>
+<div class="card"><h2>Recent changes</h2><div id="events"></div></div>
 <div class="card"><h2>NTP clients</h2><table id="totals"></table><table id="clients"></table></div>
 <div class="card"><h2>Sky view</h2><svg id="sky" viewBox="0 0 320 320" role="img" aria-label="Satellite positions; the signal list below gives their strengths"></svg>
 <p class="note">North is up, the centre is overhead. Filled: used. Hollow: not used. Larger: stronger. Small grey: no signal.<br>G GPS, E Galileo, R GLONASS, C BeiDou, S SBAS, J QZSS.</p></div>
@@ -85,11 +85,9 @@ const stamp = d => d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.g
 
 function events(list) {
   $("events").replaceChildren(...list.map(e => {
-    const tr = el("tr"), what = el("td");
-    const when = stamp(new Date(e.time * 1000));
-    what.append(el("span", "", "dot " + e.level), e.problems.join("; ") || WORDS[e.level]);
-    tr.append(el("td", when), what);
-    return tr;
+    const line = el("div", stamp(new Date(e.time * 1000)));
+    line.append(el("span", "", "dot " + e.level), e.problems.join("; ") || WORDS[e.level]);
+    return line;
   }));
 }
 
