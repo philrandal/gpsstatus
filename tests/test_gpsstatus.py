@@ -86,14 +86,17 @@ class Base(unittest.TestCase):
         open(port, "w").close()
         self.fake = Fake()
         for target, name, value in ((gpsstatus, "run", self.fake),
+                                    (gpsstatus, "uptime", lambda: 86400),   # so services are long started
                                     (gpsstatus, "QUERY_PORT", port),
                                     (gpsstatus, "PASSWORD_FILE", os.path.join(self.tmp.name, "pw")),
                                     (gpsstatus, "client_cache", [0.0, None]),
-                                    (history, "PATH", os.path.join(self.tmp.name, "history.csv"))):
+                                    (history, "PATH", os.path.join(self.tmp.name, "history.csv")),
+                                    (history, "EVENTS", os.path.join(self.tmp.name, "events.jsonl"))):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         history.rows.clear()
+        history.events.clear()
         history.peak, history.worst, history.last_row, history.last_trim = None, None, -1e9, -1e9
 
 
@@ -154,8 +157,29 @@ class Verdict(Base):
 
     def test_missing_query_port(self):
         os.remove(gpsstatus.QUERY_PORT)
-        self.check("bad", "gpsfeed is not answering")
+        self.check("bad", "gpsfeed is not answering: no query port at " + gpsstatus.QUERY_PORT)
         self.assertFalse([c for c in self.fake.commands if "-Q" in c])
+
+    def test_gpsfeed_stopped_gives_one_reason(self):
+        os.remove(gpsstatus.QUERY_PORT)
+        data = self.check("bad", active={"gpsfeed": "inactive", "chrony": "active"},
+                          gps=("?", "0", "900"), pps=("?", "0", "900"))
+        self.assertEqual(data["problems"], ["gpsfeed service is inactive"])
+        self.assertTrue(all(s["alert"] for s in data["sources"]))
+
+    def test_gpsfeed_running_but_silent_gives_one_reason(self):
+        os.remove(gpsstatus.QUERY_PORT)
+        data = self.check("bad", gps=("?", "0", "900"), pps=("?", "0", "900"))
+        self.assertEqual(data["problems"], ["gpsfeed is not answering: no query port at " + gpsstatus.QUERY_PORT])
+
+    def test_gpsfeed_just_started_is_amber(self):
+        silent = {"gps": ("?", "0", "900"), "pps": ("?", "0", "900")}
+        unit = {"name": "gpsfeed", "active": "active", "sub": "running", "restarts": 0, "for_s": 10}
+        for change, level, text in (({}, "warn", "waiting for GPS and PPS after gpsfeed started"),
+                                    ({"for_s": 61}, "bad", "PPS is not responding"),
+                                    ({"restarts": 3}, "bad", "PPS is not responding")):
+            with mock.patch.object(gpsstatus, "units", return_value=[dict(unit, **change)]):
+                self.check(level, text, **silent)
 
     def test_stopped_service(self):
         self.check("bad", "chrony service is inactive", active={"gpsfeed": "active", "chrony": "inactive"})
@@ -273,6 +297,32 @@ class Web(Base):
             with self.open(self.url + path, timeout=5) as reply:
                 self.assertEqual(reply.status, 200, path)
 
+    def health(self, data, age=0, method="GET"):
+        with mock.patch.object(gpsstatus, "latest", data), \
+                mock.patch.object(gpsstatus, "latest_at", time.monotonic() - age):
+            request = urllib.request.Request(self.url + "/health", method=method)
+            try:
+                with self.open(request, timeout=5) as reply:
+                    return reply.status, reply.read().decode()
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, e.read().decode()
+
+    def test_health(self):
+        reading = lambda level, *problems: {"version": "1", "level": level, "problems": list(problems)}
+        self.assertEqual(self.health(reading("ok")), (200, "ok\n"))
+        self.assertEqual(self.health(reading("warn", "a")), (200, "warn\na\n"))
+        self.assertEqual(self.health(reading("bad", "b")), (503, "bad\nb\n"))
+        self.assertEqual(self.health(reading("ok"), age=60), (503, "bad\ndata is stale\n"))
+        self.assertEqual(self.health({"level": "warn", "problems": ["Collecting"]}), (503, "bad\nCollecting\n"))
+        self.assertEqual(self.health(reading("ok"), method="HEAD"), (200, ""))
+        self.assertEqual(self.health(reading("bad"), method="HEAD"), (503, ""))
+
+    def test_events_are_published(self):
+        history.record_event({"level": "warn", "problems": ["a"]})
+        with self.open(self.url + "/status.json", timeout=5) as reply:
+            self.assertEqual(json.load(reply)["events"][0]["problems"], ["a"])
+
     def test_right_password(self):
         self.assertEqual(self.post({"service": "chrony", "action": "restart", "password": "secret"}), 200)
         self.assertEqual(self.actions(), [("sudo", "-n", "/usr/bin/systemctl", "restart", "chrony.service")])
@@ -361,6 +411,42 @@ class History(Base):
         for i in range(2000):
             history.rows.append((now - 2000 * 60 + i * 60, 1e-7, -3, 50, 10, 40, i, 8e-8, 0.006, 2.5e-7, 1, 98, 6))
         self.assertLessEqual(len(history.series(7 * 86400, now)["t"]), history.BUCKETS + 1)
+
+
+class Events(Base):
+    def log(self, level, *problems):
+        history.record_event({"level": level, "problems": list(problems)})
+
+    def levels(self):
+        return [e["level"] for e in history.recent_events()]
+
+    def test_only_changes_are_logged_newest_first(self):
+        self.log("ok")
+        self.log("ok")
+        self.log("warn", "only 3 satellites used")
+        self.log("warn", "only 2 satellites used")        # only the figure differs
+        self.log("warn", "PPS is not selected")
+        self.log("ok")
+        self.assertEqual(self.levels(), ["ok", "warn", "ok"])
+        self.assertEqual(history.recent_events()[1]["problems"],
+                         ["only 3 satellites used", "PPS is not selected"])
+
+    def test_survives_a_restart_and_skips_bad_lines(self):
+        self.log("bad", "no GPS fix")
+        with open(history.EVENTS, "a") as fh:
+            fh.write("rubbish\n[1]\n{}\n")
+        history.events.clear()
+        history.load_events()
+        self.log("bad", "no GPS fix")                     # unchanged by the restart
+        self.assertEqual(self.levels(), ["bad"])
+
+    def test_the_log_is_limited(self):
+        for i in range(history.MAX_EVENTS + 5):
+            self.log("warn" if i % 2 else "ok")
+        self.assertEqual(len(history.events), history.MAX_EVENTS)
+        self.assertEqual(len(history.recent_events()), 20)
+        with open(history.EVENTS) as fh:
+            self.assertEqual(len(fh.readlines()), history.MAX_EVENTS)
 
 
 class Installer(unittest.TestCase):

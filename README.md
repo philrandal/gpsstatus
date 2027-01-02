@@ -1,14 +1,30 @@
-# gpsstatus 1.1.2
+# gpsstatus 1.2.0
 
 A small "is it healthy now?" web page for a Raspberry Pi time server running
 [chrony](https://chrony-project.org/) with
 [gpsfeed and gpsctl](https://github.com/philrandal/gpsctl).
 
 It shows an overall green, amber or red verdict, the server name and uptime, the
-gpsfeed and chrony services, the clock, the receiver, chrony's sources and the
-a sky view, satellite signal levels, and a summary of NTP clients (counts, dropped requests
+gpsfeed and chrony services, the clock, the receiver, chrony's sources, recent
+changes of verdict, a sky view, satellite signal levels, and a summary of NTP clients (counts, dropped requests
 and the ten busiest addresses). gpsfeed and chrony can be started, stopped and
 restarted from the page.
+
+## Recent changes
+
+The status page lists the last 20 changes of colour, with the time of each and the reasons seen while it lasted, so you
+can see what happened while you were not looking. The last 500 are
+kept in `/var/lib/gpsstatus/events.jsonl`. Nothing is recorded while gpsstatus is not running.
+
+## Monitoring
+
+`/health` is for a monitor such as Uptime Kuma running on another machine, which can also tell you that the Pi has
+stopped. It answers `200` when the verdict is green or amber, and `503` when it is red, when the reading is more than
+30 seconds old or before the first reading. The text is `ok`, `warn` or `bad`, then the reasons, one to a line:
+
+    curl -i http://<server>:8080/health
+
+The monitor must be in the addresses allowed (see Security). To be told about amber too, have it expect the word `ok`.
 
 ## CPU affinity
 
@@ -200,7 +216,7 @@ receiver and no root. They do not exercise the pages' JavaScript.
 | Colour | Cause |
 |---|---|
 | Red | gpsfeed not answering, a service not active, chrony not answering or not synchronised, no GPS fix, antenna open or short, GPS or PPS silent for over 60 seconds |
-| Amber | chrony following something other than PPS, PPS not selected, offset over 10 µs, fewer than 4 satellites used, jamming, or a reading that failed |
+| Amber | GPS or PPS still silent in the first minute after gpsfeed starts, chrony following something other than PPS, PPS not selected, offset over 10 µs, fewer than 4 satellites used, jamming, or a reading that failed |
 
 The thresholds are constants at the top of `gpsstatus.py`.
 
