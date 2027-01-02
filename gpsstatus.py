@@ -192,6 +192,11 @@ def collect():
         del warn[before:]
         if not any(u["name"] == "gpsfeed" and u["active"] != "active" for u in data.get("units", [])):
             bad.append("gpsfeed is not answering: " + reason)
+    # just after gpsfeed starts, chrony has nothing recent from GPS or PPS yet. Not if systemd has been
+    # restarting it, as then it may be failing over and over.
+    starting = any(u["name"] == "gpsfeed" and u["active"] == "active" and not u.get("restarts")
+                   and u.get("for_s") is not None and u["for_s"] < MAX_SILENCE for u in data.get("units", []))
+    waiting = []
     # flag the two local reference clocks: the page shows a flagged line in red
     for s in data.get("sources", []):
         if s["name"] not in ("GPS", "PPS"):
@@ -201,10 +206,15 @@ def collect():
         s["alert"] = silent or (s["name"] == "PPS" and s["state"] != "*")
         if not answering:
             continue                # still shown in red in the list of sources
-        if silent:
+        if silent and starting:
+            waiting.append(s["name"])
+        elif silent:
             bad.append("%s is not responding" % s["name"])
         elif s["alert"]:
             warn.append("PPS is not selected")
+
+    if waiting:
+        warn.append("waiting for %s after gpsfeed started" % " and ".join(waiting))
 
     for u in data.get("units", []):
         if u["active"] != "active":

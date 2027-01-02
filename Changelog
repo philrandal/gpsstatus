@@ -2,6 +2,7 @@
     The page lists recent changes of verdict.
     /health reports the verdict to monitors.
     When gpsfeed is stopped or not answering, one reason is shown for it instead of several.
+    GPS and PPS not yet heard from just after gpsfeed starts is amber, not red.
 
 2027-01-01 - Phil Randal and Claude - Release 1.1.2
     le-cert.sh gets a Let's Encrypt certificate through DNS at cPanel, Cloudflare or DuckDNS,

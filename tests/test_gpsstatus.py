@@ -86,6 +86,7 @@ class Base(unittest.TestCase):
         open(port, "w").close()
         self.fake = Fake()
         for target, name, value in ((gpsstatus, "run", self.fake),
+                                    (gpsstatus, "uptime", lambda: 86400),   # so services are long started
                                     (gpsstatus, "QUERY_PORT", port),
                                     (gpsstatus, "PASSWORD_FILE", os.path.join(self.tmp.name, "pw")),
                                     (gpsstatus, "client_cache", [0.0, None]),
@@ -170,6 +171,15 @@ class Verdict(Base):
         os.remove(gpsstatus.QUERY_PORT)
         data = self.check("bad", gps=("?", "0", "900"), pps=("?", "0", "900"))
         self.assertEqual(data["problems"], ["gpsfeed is not answering: no query port at " + gpsstatus.QUERY_PORT])
+
+    def test_gpsfeed_just_started_is_amber(self):
+        silent = {"gps": ("?", "0", "900"), "pps": ("?", "0", "900")}
+        unit = {"name": "gpsfeed", "active": "active", "sub": "running", "restarts": 0, "for_s": 10}
+        for change, level, text in (({}, "warn", "waiting for GPS and PPS after gpsfeed started"),
+                                    ({"for_s": 61}, "bad", "PPS is not responding"),
+                                    ({"restarts": 3}, "bad", "PPS is not responding")):
+            with mock.patch.object(gpsstatus, "units", return_value=[dict(unit, **change)]):
+                self.check(level, text, **silent)
 
     def test_stopped_service(self):
         self.check("bad", "chrony service is inactive", active={"gpsfeed": "active", "chrony": "inactive"})

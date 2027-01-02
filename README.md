@@ -216,7 +216,7 @@ receiver and no root. They do not exercise the pages' JavaScript.
 | Colour | Cause |
 |---|---|
 | Red | gpsfeed not answering, a service not active, chrony not answering or not synchronised, no GPS fix, antenna open or short, GPS or PPS silent for over 60 seconds |
-| Amber | chrony following something other than PPS, PPS not selected, offset over 10 µs, fewer than 4 satellites used, jamming, or a reading that failed |
+| Amber | GPS or PPS still silent in the first minute after gpsfeed starts, chrony following something other than PPS, PPS not selected, offset over 10 µs, fewer than 4 satellites used, jamming, or a reading that failed |
 
 The thresholds are constants at the top of `gpsstatus.py`.
 
