@@ -235,8 +235,8 @@ The thresholds are constants at the top of `gpsstatus.py`.
 * It always queries through gpsfeed's query port, never the receiver's own port,
   and does not publish latitude, longitude or altitude.
 
-Running `gpsctl -Q` by hand while the page is collecting can mix up the two
-replies; run it again.
+With gpsctl 3.1.3 or later, `gpsctl -Q` can be run by hand while the page is collecting: the two take turns. Older
+versions can mix up the replies; if so, run the command again.
 
 ## Screenshots
 
