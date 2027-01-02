@@ -1,3 +1,6 @@
+Unreleased
+    Recent changes are dated like 2026-12-31 23:00, and the certificate warning like 2027-03-12.
+
 2027-01-01 - Phil Randal and Claude - Release 1.2.0
     The page lists recent changes of verdict.
     /health reports the verdict to monitors.
